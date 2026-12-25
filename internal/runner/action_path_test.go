@@ -384,3 +384,14 @@ jobs:
 	assert.NoError(t, err)
 	assert.False(t, restrict)
 }
+
+func TestRootedWriterReplacesReadOnlyFile(t *testing.T) {
+	root := t.TempDir()
+	write := rootedWriter(root)
+	name := filepath.Join(root, "trampoline.js")
+	require.NoError(t, write(name, []byte("one"), 0o400))
+	require.NoError(t, write(name, []byte("two"), 0o400))
+	got, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Equal(t, "two", string(got))
+}

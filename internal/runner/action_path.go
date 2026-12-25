@@ -74,6 +74,8 @@ func rootedWriter(root string) fileWriter {
 			return err
 		}
 		defer r.Close()
+		// An earlier run leaves the file read-only, which would fail the write.
+		_ = r.Remove(rel)
 		return r.WriteFile(rel, data, perm)
 	}
 }
