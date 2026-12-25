@@ -1,0 +1,319 @@
+package cloud
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
+)
+
+const (
+	githubAPI = "https://api.github.com"
+	// RunnerImage is GitHub's own runner image, used on machines that have Docker.
+	RunnerImage = "ghcr.io/actions/actions-runner:latest"
+	// A job is given up after this many machines failed for it.
+	githubAttempts = 3
+)
+
+var githubPollDelay = 15 * time.Second
+
+// gcpRunnerScript runs GitHub's runner in its image. The runner directory has
+// the same path on the host, so that job and service containers, which the
+// host's Docker starts, can mount it.
+const gcpRunnerScript = `mkdir -p r; cd r
+export HOME="$PWD" ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
+rm ../jitconfig
+exec docker run --quiet --rm --user root -e RUNNER_ALLOW_RUNASROOT=1 -e ACTIONS_RUNNER_INPUT_JITCONFIG \
+  -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false \
+  -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" ` + RunnerImage + ` \
+  sh -c 'cp -a /home/runner/. . && exec ./run.sh'`
+
+// runpodRunnerScript runs GitHub's runner directly in the pod, which has no Docker.
+const runpodRunnerScript = `mkdir -p r; cd r
+curl -fsSL %s | tar xz
+# The default pod image has no ICU library, which the runner otherwise requires.
+export RUNNER_ALLOW_RUNASROOT=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
+rm ../jitconfig
+exec ./run.sh`
+
+// GitHubRunner starts a machine with GitHub's own runner for each queued job
+// of a repository, and deletes the machine when the job is over.
+type GitHubRunner struct {
+	Repo        string          // owner/name
+	Token       string          // needs admin access to the repository
+	Kind        string          // GCP or RunPod, also the label that selects it
+	NewProvider func() Provider // called once per machine
+	Machine     Machine
+	MaxMachines int
+	Stdout      io.Writer
+	Stderr      io.Writer
+
+	url    string // overridden in tests
+	script string // overridden in tests
+}
+
+type githubJob struct {
+	ID     int64    `json:"id"`
+	Name   string   `json:"name"`
+	Status string   `json:"status"`
+	Labels []string `json:"labels"`
+}
+
+// Labels are the runs-on labels a job needs to be picked up.
+func (g *GitHubRunner) Labels() []string {
+	return []string{"self-hosted", "linux", "x64", Label, g.Kind}
+}
+
+// wants reports whether a job asks for this tool and for nothing it lacks.
+func (g *GitHubRunner) wants(labels []string) bool {
+	own := g.Labels()
+	asked := false
+	for _, label := range labels {
+		label = strings.ToLower(label)
+		if !slices.Contains(own, label) {
+			return false
+		}
+		asked = asked || label == Label
+	}
+	return asked
+}
+
+// Serve runs until ctx is cancelled, then waits for the machines to be deleted.
+func (g *GitHubRunner) Serve(ctx context.Context) error {
+	if g.MaxMachines < 1 {
+		return fmt.Errorf("the maximum number of machines must be at least 1, got %d", g.MaxMachines)
+	}
+	logger := common.Logger(ctx)
+	logger.Infof("\u2601  Waiting for jobs of %s with runs-on: [%s]", g.Repo, strings.Join([]string{"self-hosted", Label, g.Kind}, ", "))
+
+	var (
+		mu       sync.Mutex
+		running  = map[int64]bool{}
+		failures = map[int64]int{}
+		wg       sync.WaitGroup
+	)
+	for {
+		jobs, err := g.queuedJobs(ctx)
+		if err != nil && ctx.Err() == nil {
+			logger.Warnf("Could not list queued jobs: %v", err)
+		}
+		for _, job := range jobs {
+			mu.Lock()
+			start := g.wants(job.Labels) && !running[job.ID] && failures[job.ID] < githubAttempts && len(running) < g.MaxMachines
+			if start {
+				running[job.ID] = true
+			}
+			mu.Unlock()
+			if !start {
+				continue
+			}
+			wg.Go(func() {
+				err := g.runJob(ctx, job)
+				mu.Lock()
+				defer mu.Unlock()
+				delete(running, job.ID)
+				if err != nil && ctx.Err() == nil {
+					failures[job.ID]++
+					logger.Errorf("Job %q (%d), attempt %d of %d: %v", job.Name, job.ID, failures[job.ID], githubAttempts, err)
+				}
+			})
+		}
+		if sleep(ctx, githubPollDelay) != nil {
+			wg.Wait()
+			return nil
+		}
+	}
+}
+
+func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
+	logger := common.Logger(ctx)
+	script := g.script
+	switch {
+	case script != "":
+	case g.Kind == RunPod:
+		url, err := g.runnerDownload(ctx)
+		if err != nil {
+			return err
+		}
+		script = fmt.Sprintf(runpodRunnerScript, quote(url))
+	default:
+		script = gcpRunnerScript
+	}
+
+	var jit struct {
+		Runner struct {
+			ID int64 `json:"id"`
+		} `json:"runner"`
+		Config string `json:"encoded_jit_config"`
+	}
+	err := g.call(ctx, http.MethodPost, "/actions/runners/generate-jitconfig", map[string]any{
+		// Unique, because a dispatcher that was killed leaves its runner's name taken.
+		"name":            fmt.Sprintf("gca-%d-%d", job.ID, time.Now().UnixNano()),
+		"runner_group_id": 1,
+		"labels":          g.Labels(),
+	}, &jit)
+	if err != nil {
+		return fmt.Errorf("register a runner: %w", err)
+	}
+	runner := fmt.Sprintf("/actions/runners/%d", jit.Runner.ID)
+	// GitHub removes a runner that ran a job. This removes one that never did.
+	defer func() { _ = g.call(context.WithoutCancel(ctx), http.MethodDelete, runner, nil, nil) }()
+
+	logger.Infof("\u2601  Starting a machine for job %q (%d)", job.Name, job.ID)
+	runCtx, stop := context.WithCancel(ctx)
+	var watcher sync.WaitGroup
+	watcher.Go(func() { g.stopWhenIdle(runCtx, stop, job.ID, runner) })
+	defer func() {
+		stop()
+		watcher.Wait()
+	}()
+
+	err = Run(runCtx, Options{
+		Provider: g.NewProvider(),
+		Machine:  g.Machine,
+		Files:    map[string][]byte{"jitconfig": []byte(jit.Config)},
+		Script:   script,
+		Stdout:   g.Stdout,
+		Stderr:   g.Stderr,
+	})
+	if ctx.Err() == nil && runCtx.Err() != nil && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		// Stopped by stopWhenIdle. Only a failed teardown is still an error.
+		if errors.Is(err, errStillBilling) {
+			return err
+		}
+		return nil
+	}
+	return err
+}
+
+// stopWhenIdle stops the machine when its job is over without this runner
+// having taken it: the job was cancelled, or another runner was faster.
+func (g *GitHubRunner) stopWhenIdle(ctx context.Context, stop context.CancelFunc, jobID int64, runner string) {
+	for sleep(ctx, githubPollDelay) == nil {
+		var job githubJob
+		if g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/jobs/%d", jobID), nil, &job) != nil || job.Status != "completed" {
+			continue
+		}
+		var state struct {
+			Busy bool `json:"busy"`
+		}
+		err := g.call(ctx, http.MethodGet, runner, nil, &state)
+		var status *githubError
+		if errors.As(err, &status) && status.code == http.StatusNotFound {
+			return // The runner ran a job and is finishing by itself.
+		}
+		if err == nil && !state.Busy {
+			common.Logger(ctx).Infof("\u2601  Job %d is over and its machine is idle", jobID)
+			stop()
+			return
+		}
+	}
+}
+
+// queuedJobs lists the queued jobs of runs that are queued or in progress.
+// Later jobs of a run are queued while the run is in progress.
+func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
+	var jobs []githubJob
+	for _, status := range []string{"queued", "in_progress"} {
+		var runs struct {
+			Runs []struct {
+				ID int64 `json:"id"`
+			} `json:"workflow_runs"`
+		}
+		// shortcut: first 100 runs and 100 jobs each, add paging when a repository queues more at once.
+		if err := g.call(ctx, http.MethodGet, "/actions/runs?per_page=100&status="+status, nil, &runs); err != nil {
+			return jobs, err
+		}
+		for _, run := range runs.Runs {
+			var list struct {
+				Jobs []githubJob `json:"jobs"`
+			}
+			if err := g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/runs/%d/jobs?per_page=100", run.ID), nil, &list); err != nil {
+				return jobs, err
+			}
+			for _, job := range list.Jobs {
+				if job.Status == "queued" {
+					jobs = append(jobs, job)
+				}
+			}
+		}
+	}
+	return jobs, nil
+}
+
+func (g *GitHubRunner) runnerDownload(ctx context.Context) (string, error) {
+	var downloads []struct {
+		OS   string `json:"os"`
+		Arch string `json:"architecture"`
+		URL  string `json:"download_url"`
+	}
+	if err := g.call(ctx, http.MethodGet, "/actions/runners/downloads", nil, &downloads); err != nil {
+		return "", err
+	}
+	for _, d := range downloads {
+		if d.OS == "linux" && d.Arch == "x64" {
+			return d.URL, nil
+		}
+	}
+	return "", errors.New("GitHub lists no linux x64 runner download")
+}
+
+type githubError struct {
+	code   int
+	detail string
+}
+
+func (e *githubError) Error() string {
+	return fmt.Sprintf("GitHub API: HTTP %d: %s", e.code, e.detail)
+}
+
+func (g *GitHubRunner) call(ctx context.Context, method, path string, in, out any) error {
+	base := g.url
+	if base == "" {
+		base = githubAPI
+	}
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, base+"/repos/"+g.Repo+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		var problem struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(data, &problem)
+		return &githubError{code: resp.StatusCode, detail: problem.Message}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}

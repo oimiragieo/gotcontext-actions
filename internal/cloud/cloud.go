@@ -30,6 +30,7 @@ const (
 )
 
 var (
+	errStillBilling    = errors.New("A CLOUD MACHINE MAY STILL BE BILLING")
 	teardownRetryDelay = 5 * time.Second
 	runID              = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
@@ -70,6 +71,7 @@ type Options struct {
 	RunnerPath  string            // linux/amd64 runner to upload, empty to install Version
 	Version     string            // release to install when RunnerPath is empty
 	Args        []string          // runner arguments; the working directory is the parent of repo/
+	Script      string            // shell script to run instead; then only Files are uploaded
 	ArtifactDir string            // where to put the run's artifacts from the machine, empty to skip
 	RunID       string            // GITHUB_RUN_ID, the directory the artifact server stores this run in
 	Stdout      io.Writer
@@ -120,13 +122,18 @@ func Run(ctx context.Context, o Options) (err error) {
 		return explain(ctx, runCtx, err)
 	}
 	defer client.Close()
-	logger.Infof("\u2601  Machine ready after %s, uploading the repository", time.Since(start).Round(time.Second))
+	logger.Infof("\u2601  Machine ready after %s, uploading", time.Since(start).Round(time.Second))
 
 	r := &remote{client: client, root: root, sudo: sudo, stdout: o.Stdout, stderr: o.Stderr}
 	if err := r.upload(runCtx, o); err != nil {
 		return explain(ctx, runCtx, fmt.Errorf("upload to cloud machine: %w", err))
 	}
-	runErr := r.run(runCtx, o.Args)
+	var runErr error
+	if o.Script != "" {
+		runErr = r.exec(runCtx, "cd "+quote(root)+"; "+o.Script, nil, o.Stdout)
+	} else {
+		runErr = r.run(runCtx, o.Args)
+	}
 	var exit *ssh.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return explain(ctx, runCtx, fmt.Errorf("lost the cloud machine, a spot machine may have been reclaimed: %w", runErr))
@@ -190,8 +197,8 @@ func teardown(ctx context.Context, p Provider, name string, deadline time.Time) 
 			break
 		}
 	}
-	return fmt.Errorf("CLOUD MACHINE %s MAY STILL BE BILLING. The provider is set to remove it around %s. Check it and delete it by hand: %w",
-		name, deadline.Format(time.RFC1123), err)
+	return fmt.Errorf("%w: %s. The provider is set to remove it around %s. Check it and delete it by hand: %w",
+		errStillBilling, name, deadline.Format(time.RFC1123), err)
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

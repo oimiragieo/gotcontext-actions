@@ -108,6 +108,20 @@ func TestDockerCommandIgnoresOtherText(t *testing.T) {
 	assert.False(t, dockerCommand.MatchString("echo docker build is not used here\ncat docs/docker.md"))
 }
 
+func TestCloudGitHubRefusesWhatItCannotUse(t *testing.T) {
+	assert.Empty(t, needsDocker(nil), "serving GitHub has no plan to check")
+	for _, args := range [][]string{
+		{"--cloud-github=not-a-repo", "--cloud=gcp"},
+		{"--cloud-github=o/r"},
+		{"--cloud-github=o/r", "--cloud=gcp", "-j", "build"},
+		{"--cloud-github=o/r", "--cloud=gcp", "--cloud-runner=x"},
+		{"--cloud-github=o/r", "--cloud=gcp", "--cloud-pod-image=x"},
+	} {
+		cmd, input := cloudCommand(t, args...)
+		assert.Error(t, serveGitHub(context.Background(), cmd, input), args)
+	}
+}
+
 func TestCloudRunnerNeedsARelease(t *testing.T) {
 	_, err := cloudRunner(context.Background(), filepath.Join(t.TempDir(), "missing"), "1.2.3")
 	require.Error(t, err)

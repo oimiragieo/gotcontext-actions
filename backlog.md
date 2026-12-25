@@ -7,11 +7,11 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | ID | Item | State | Note |
 | --- | --- | --- | --- |
 | C1 | Publish a release from this repository | **OPEN — owner action** | No release exists (`gh release list` is empty). Until one does, `--cloud` on Windows/macOS needs `--cloud-runner`; the install-from-release path in `internal/cloud/ssh.go` has never run against a real release. |
-| C2 | Merge pull request [#23](https://github.com/oimiragieo/gotcontext-actions/pull/23) | **OPEN — owner action** | All 16 checks pass at `177296d`. |
 | C3 | Retry a workflow when a spot VM is reclaimed | **NOT STARTED** | Today the run ends with an error and the VM is deleted. |
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
 | C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
-| C6 | One machine per job | **NOT STARTED** | One machine runs the whole workflow. |
+| C6 | One machine per job for `--cloud` runs started from the command line | **NOT STARTED** | `--cloud-github` already uses one machine per job. |
+| C8 | Run the `--cloud-github` dispatcher as a service | **NOT STARTED** | It runs in the foreground and loses its retry counts when restarted. |
 | C7 | Size cap when fetching artifacts from the machine | **NOT STARTED** | A hostile workflow with root on the machine can send an unbounded stream. Paths are confined; size is not. |
 | B6 | Dependabot [#19](https://github.com/oimiragieo/gotcontext-actions/pull/19)/[#20](https://github.com/oimiragieo/gotcontext-actions/pull/20) gomod groups, [#21](https://github.com/oimiragieo/gotcontext-actions/pull/21)/[#22](https://github.com/oimiragieo/gotcontext-actions/pull/22) otel | **OPEN** | This branch already moves otel to v1.48.0 and the Go line to 1.26.12, so #21/#22 should close as stale once it lands. Group PRs: one at a time. |
 | B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |
@@ -24,6 +24,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 
 | ID | Item | Receipt |
 | --- | --- | --- |
+| C8a | `--cloud-github`: serve the jobs GitHub queues with GitHub's own runner on one machine per job | Live on gcp and runpod, see HANDOFF.md. |
 | C0 | `--cloud gcp` and `--cloud runpod`: create, run, fetch artifacts, delete | Live runs on both providers, see `docs/cloud.md` and HANDOFF.md. |
 | B1/B2 | Go 1.26.12, `x/net` v0.65.0, `x/crypto` v0.62.0, otel v1.48.0 | `govulncheck ./...` → `No vulnerabilities found.` on go1.26.12. |
 | B3 | Lint debt | `golangci-lint` v2.11.4 on a clean Linux clone of `54db597`: `0 issues.` |

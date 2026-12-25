@@ -160,7 +160,7 @@ func (r *remote) upload(ctx context.Context, o Options) error {
 	} else if err != nil {
 		return errors.Join(err, werr)
 	}
-	if o.RunnerPath != "" {
+	if o.RunnerPath != "" || o.Script != "" {
 		return nil
 	}
 	return r.exec(ctx, fmt.Sprintf(
@@ -175,6 +175,9 @@ func writeUpload(ctx context.Context, w io.Writer, o Options) error {
 		if err := writeFile(tw, name, 0o600, int64(len(body)), bytes.NewReader(body)); err != nil {
 			return err
 		}
+	}
+	if o.Script != "" {
+		return errors.Join(tw.Close(), gz.Close())
 	}
 	if o.RunnerPath != "" {
 		f, err := os.Open(o.RunnerPath)

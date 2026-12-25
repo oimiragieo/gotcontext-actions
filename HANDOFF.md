@@ -10,7 +10,7 @@ GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext
 
 - Path: `C:\dev\projects\gotcontext-actions`
 - Remote: `https://github.com/oimiragieo/gotcontext-actions.git`
-- Branch: `feat/cloud-ephemeral-runners`, pushed, pull request [#23](https://github.com/oimiragieo/gotcontext-actions/pull/23). `main` is unchanged at `f13736c`.
+- Branch: `main`. Pull request #23 (ephemeral cloud runners, upstream merge) is merged as `9e4fd87`. Later changes go to `main` in small commits, validated locally.
 
 ## Commits on the branch
 
@@ -42,6 +42,20 @@ GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext
 ## Remote CI
 
 All 16 checks on pull request #23 pass at `177296d` (2026-12-25), including the four Linux test shards, lint and snapshot, which were red on `main` before this branch. Fixed on the way: stale `pkg/` paths in the fixture build, codespell, Dependabot and gitleaks configuration; a local action read before checkout that kept a wrong fallback; a read-only helper file that failed the second run in the same directory; a fixture that assumed the upstream owner.
+
+## GitHub dispatcher (`--cloud-github`)
+
+Verified live on 2026-12-25 against this repository with a throwaway branch: a push queued the jobs, the dispatcher started one machine per job with GitHub's own runner, the jobs passed on GitHub, and every machine and runner registration was gone afterwards.
+
+| Case | Result |
+| --- | --- |
+| gcp job with a service container and `docker run` | passed; push to green in 96 s |
+| gcp job with `container:` | passed |
+| runpod job with `actions/setup-node` | passed |
+| runner that cannot start (missing library, first attempt) | three attempts, each pod deleted, then given up |
+| dispatcher killed while a runner name is registered | next start hit a name conflict; names are now unique |
+
+Not run live: a job cancelled while its machine boots (unit tested), more queued jobs than `--cloud-max-machines`, private repositories.
 
 ## Not verified
 

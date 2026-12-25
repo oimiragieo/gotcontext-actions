@@ -14,6 +14,54 @@ name, `-j`, `-W`, `--matrix`, `-s`, `--env`, `-P` and so on. A flag that
 cannot work on a remote machine, such as `--watch`, is refused before
 anything is created.
 
+## Run the jobs GitHub queues
+
+`--cloud-github` turns this program into a dispatcher for a repository. It
+watches for queued jobs, starts a machine with GitHub's own runner for each
+one, and deletes the machine when the job is over. Jobs are triggered by
+GitHub as usual, results appear on commits and pull requests, and the
+workflow runs with full GitHub Actions compatibility, because GitHub's
+runner executes it.
+
+```sh
+gotcontext-actions --cloud gcp --cloud-github owner/repo
+```
+
+In the workflow, ask for these runners:
+
+```yaml
+jobs:
+  build:
+    runs-on: [self-hosted, gotcontext-actions, gcp]   # or runpod
+```
+
+- The command runs until it is interrupted. Keep it running on any computer
+  that is always on; it only makes API calls. When nothing is queued, no
+  machine exists and nothing is billed.
+- It needs `GITHUB_TOKEN`, or a login in the `gh` CLI, with admin access to
+  the repository. Each machine gets a runner registration that works for one
+  job only.
+- `--cloud-max-machines` (default 4) limits how many machines run at once.
+  Further jobs wait in GitHub's queue.
+- A job that is cancelled before a runner takes it has its machine deleted
+  within about 30 seconds. `--cloud-max-duration` still applies to every
+  machine.
+- A job is retried on a new machine up to three times if its machine fails
+  before running it.
+- On gcp the runner runs in GitHub's `actions-runner` image with access to
+  the VM's Docker, so `container:`, `services:` and `docker` commands work.
+  That image is small: install tools with `setup-*` actions or use
+  `container:`. On runpod the runner runs directly in the pod, without
+  Docker.
+- Jobs of other self-hosted runners, and jobs for GitHub-hosted runners, are
+  left alone: a job is taken only if it asks for `gotcontext-actions`.
+- GitHub does not charge for self-hosted runner minutes today. It announced a
+  $0.002 per minute charge for private repositories and postponed it without
+  a new date.
+
+Use a repository you trust the contributors of. Anyone who can start a
+workflow there runs code on your cloud machines.
+
 ## Choosing a provider
 
 | | `--cloud gcp` | `--cloud runpod` |
@@ -48,6 +96,8 @@ image needs `bash`, `timeout` and `/usr/sbin/sshd`.
 | `--cloud-disk` | Disk size in GB |
 | `--cloud-max-duration` | Hard limit for the machine's lifetime. Default `1h` |
 | `--cloud-runner` | linux/amd64 build of this program to upload |
+| `--cloud-github owner/repo` | Serve the jobs GitHub queues for a repository, see above |
+| `--cloud-max-machines` | With `--cloud-github`, the most machines at once. Default `4` |
 
 On linux/amd64 the running program uploads itself. On other systems the
 machine installs the release with the same version, so a build without a

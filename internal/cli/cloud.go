@@ -19,6 +19,7 @@ import (
 
 	"github.com/oimiragieo/gotcontext-actions/internal/cloud"
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	"github.com/oimiragieo/gotcontext-actions/internal/gh"
 	"github.com/oimiragieo/gotcontext-actions/internal/model"
 )
 
@@ -31,6 +32,8 @@ type cloudInput struct {
 	diskGB      int
 	maxDuration time.Duration
 	runner      string
+	github      string
+	maxMachines int
 }
 
 func (c *cloudInput) addFlags(flags *pflag.FlagSet) {
@@ -41,6 +44,8 @@ func (c *cloudInput) addFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&c.podImage, "cloud-pod-image", "", "Image for the runpod pod, it must contain sshd. Defaults to "+cloud.RunPodImage)
 	flags.IntVar(&c.diskGB, "cloud-disk", 0, "Disk size in GB. 0 uses the provider default")
 	flags.DurationVar(&c.maxDuration, "cloud-max-duration", time.Hour, "The provider deletes the machine after this time, even if this computer is offline")
+	flags.StringVar(&c.github, "cloud-github", "", "Serve a GitHub repository (owner/name): start a machine with GitHub's own runner for each queued job that has runs-on: [self-hosted, gotcontext-actions, <cloud>]")
+	flags.IntVar(&c.maxMachines, "cloud-max-machines", 4, "With --cloud-github, the most machines that run at the same time")
 	flags.StringVar(&c.runner, "cloud-runner", "", "linux/amd64 build of this program to upload. Defaults to this program on linux/amd64, otherwise to the release of the same version")
 }
 
@@ -97,6 +102,8 @@ var cloudFlags = map[string]cloudFlag{
 	"cloud-disk":              cloudHandled,
 	"cloud-max-duration":      cloudHandled,
 	"cloud-runner":            cloudHandled,
+	"cloud-github":            cloudHandled,
+	"cloud-max-machines":      cloudHandled,
 	"directory":               cloudHandled,
 	"workflows":               cloudHandled,
 	"eventpath":               cloudHandled,
@@ -150,6 +157,54 @@ func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run cloud
 	return cloud.Run(ctx, options)
 }
 
+var githubRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// serveGitHub starts machines for a repository's queued jobs until it is interrupted.
+func serveGitHub(ctx context.Context, cmd *cobra.Command, input *Input) error {
+	ctx, cancel := common.EarlyCancelContext(ctx)
+	defer cancel()
+
+	c := &input.cloud
+	if !githubRepo.MatchString(c.github) {
+		return fmt.Errorf("invalid --cloud-github %q, expected owner/name", c.github)
+	}
+	var refused []string
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		if !strings.HasPrefix(f.Name, "cloud") && f.Name != "verbose" && f.Name != "quiet" && f.Name != "json" {
+			refused = append(refused, "--"+f.Name)
+		}
+	})
+	if len(refused) > 0 || len(cmd.Flags().Args()) > 0 {
+		return fmt.Errorf("--cloud-github runs the jobs GitHub queues, so it takes no event and none of: %s", strings.Join(refused, ", "))
+	}
+	if c.runner != "" {
+		return errors.New("--cloud-runner does not apply to --cloud-github, which uses GitHub's own runner")
+	}
+	if _, err := c.newProvider(nil); err != nil {
+		return err
+	}
+	token := os.Getenv("GITHUB_TOKEN")
+	if token == "" {
+		var err error
+		if token, err = gh.GetToken(ctx, ""); err != nil {
+			return fmt.Errorf("--cloud-github needs GITHUB_TOKEN, or a login in the gh CLI, with admin access to %s: %w", c.github, err)
+		}
+	}
+	return (&cloud.GitHubRunner{
+		Repo:  c.github,
+		Token: token,
+		Kind:  c.provider,
+		NewProvider: func() cloud.Provider {
+			p, _ := c.newProvider(nil) // checked above
+			return p
+		},
+		Machine:     cloud.Machine{Type: c.machine, Zones: c.zones, DiskGB: c.diskGB, MaxDuration: c.maxDuration},
+		MaxMachines: c.maxMachines,
+		Stdout:      os.Stdout,
+		Stderr:      os.Stderr,
+	}).Serve(ctx)
+}
+
 func (c *cloudInput) newProvider(plan *model.Plan) (cloud.Provider, error) {
 	switch c.provider {
 	case cloud.GCP:
@@ -180,6 +235,9 @@ var dockerCommand = regexp.MustCompile(`(?m)(^|[;&|(]|\bsudo)\s*docker(-compose)
 // that use Docker internally are only known once they are downloaded, so
 // those still fail during the run.
 func needsDocker(plan *model.Plan) string {
+	if plan == nil {
+		return ""
+	}
 	for _, stage := range plan.Stages {
 		for _, run := range stage.Runs {
 			job := run.Job()

@@ -3,9 +3,9 @@
   "repo": "oimiragieo/gotcontext-actions",
   "updated_at": "2026-12-25T20:30:00Z",
   "closeout": "2026-12-25",
-  "branch": "feat/cloud-ephemeral-runners",
+  "branch": "main",
   "branch_pushed": true,
-  "main_sha": "f13736c47051ed87cdfc72d947a908af56c2f1ca",
+  "main_sha": "see git log -1 origin/main",
   "code_sha_verified": "177296d",
   "upstream_merged": "nektos/act 9ae6f10002ba61c3af7112d2a2df1458e22d872a",
   "worktrees": [],
@@ -24,6 +24,7 @@
     "remote_ci": "16 of 16 checks pass on PR #23 at 177296d (2026-12-25)"
   },
   "cloud": {
+    "github_dispatcher": "live on gcp and runpod 2026-12-25, see HANDOFF.md",
     "providers": [
       "gcp",
       "runpod"

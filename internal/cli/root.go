@@ -406,6 +406,9 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			return listOptions(cmd)
 		}
 
+		if input.cloud.github != "" {
+			return serveGitHub(ctx, cmd, input)
+		}
 		if input.cloud.provider != "" {
 			log.Debugf("Using %s instead of a local docker host", input.cloud.provider)
 		} else if ret, err := container.GetSocketAndHost(input.containerDaemonSocket); err != nil {
