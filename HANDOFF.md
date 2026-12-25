@@ -10,7 +10,7 @@ GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext
 
 - Path: `C:\dev\projects\gotcontext-actions`
 - Remote: `https://github.com/oimiragieo/gotcontext-actions.git`
-- Branch: `feat/cloud-ephemeral-runners`, **local only, not pushed**. `main` is unchanged at `f13736c`.
+- Branch: `feat/cloud-ephemeral-runners`, **pushed, pull request open**. `main` is unchanged at `f13736c`.
 
 ## Commits on the branch
 
@@ -54,8 +54,8 @@ See backlog C1–C7. The ones a user meets first: no release to install from (C1
 
 ## Cloud accounts used
 
-- GCP project `omega-fusion` (the gcloud default). Probe and test VMs only, all deleted. The three `mym-ci*` VMs in that project belong to another job and were not touched.
-- Runpod account from `~/.runpod/config.toml`. Three CPU pods, all terminated.
+- The owner's default gcloud project. Probe and test VMs only, all deleted. No other VM in the project was touched.
+- The owner's Runpod account. Three CPU pods, all terminated.
 - Cost: a few cents in total.
 
 ## Decisions and constraints
@@ -68,7 +68,7 @@ See backlog C1–C7. The ones a user meets first: no release to install from (C1
 
 ## Next steps (ordered)
 
-1. Owner: push the branch and open a PR, then read remote CI (backlog C2).
+1. Read remote CI on the pull request for this branch (backlog C2).
 2. Owner: cut a release so `--cloud` works without `--cloud-runner` off Linux (C1), then run one cloud job from Windows without the flag.
 3. Close Dependabot #21/#22 as stale once the branch lands; take #19/#20 one at a time.
 4. C3 spot retry and C5 persistent caches are the next product steps.

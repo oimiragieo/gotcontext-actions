@@ -4,7 +4,7 @@
   "updated_at": "2026-12-25T20:30:00Z",
   "closeout": "2026-12-25",
   "branch": "feat/cloud-ephemeral-runners",
-  "branch_pushed": false,
+  "branch_pushed": true,
   "main_sha": "f13736c47051ed87cdfc72d947a908af56c2f1ca",
   "code_sha_verified": "54db597",
   "upstream_merged": "nektos/act 9ae6f10002ba61c3af7112d2a2df1458e22d872a",
