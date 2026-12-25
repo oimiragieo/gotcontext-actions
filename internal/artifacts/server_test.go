@@ -16,6 +16,7 @@ import (
 	"github.com/julienschmidt/httprouter"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/model"
 	"github.com/oimiragieo/gotcontext-actions/internal/runner"
@@ -242,7 +243,7 @@ type TestJobFileInfo struct {
 var (
 	artifactsPath = path.Join(os.TempDir(), "test-artifacts")
 	artifactsAddr = "127.0.0.1"
-	artifactsPort = "12345"
+	artifactsPort = "0"
 )
 
 func TestArtifactFlow(t *testing.T) {
@@ -252,11 +253,16 @@ func TestArtifactFlow(t *testing.T) {
 
 	ctx := context.Background()
 
-	cancel := Serve(ctx, artifactsPath, artifactsAddr, artifactsPort)
+	authKey, err := NewAuthKey()
+	assert.NoError(t, err)
+
+	port, cancel, err := Serve(ctx, artifactsPath, artifactsAddr, artifactsPort, authKey)
+	require.NoError(t, err)
 	defer cancel()
+	artifactsPort = port
 
 	platforms := map[string]string{
-		"ubuntu-latest": "node:20-bookworm", // Don't use node:24-bookworm-slim because it doesn't have curl command, which is used in the tests
+		"ubuntu-latest": "node:24-bookworm", // slim images do not include curl, which these tests run
 	}
 
 	tables := []TestJobFileInfo{
@@ -267,11 +273,11 @@ func TestArtifactFlow(t *testing.T) {
 	log.SetLevel(log.DebugLevel)
 
 	for _, table := range tables {
-		runTestJobFile(ctx, t, table)
+		runTestJobFile(ctx, t, table, authKey)
 	}
 }
 
-func runTestJobFile(ctx context.Context, t *testing.T, tjfi TestJobFileInfo) {
+func runTestJobFile(ctx context.Context, t *testing.T, tjfi TestJobFileInfo, authKey []byte) {
 	t.Run(tjfi.workflowPath, func(t *testing.T) {
 		fmt.Printf("::group::%s\n", tjfi.workflowPath)
 
@@ -293,6 +299,7 @@ func runTestJobFile(ctx context.Context, t *testing.T, tjfi TestJobFileInfo) {
 			ArtifactServerPath:    artifactsPath,
 			ArtifactServerAddr:    artifactsAddr,
 			ArtifactServerPort:    artifactsPort,
+			ArtifactServerAuthKey: authKey,
 		}
 
 		runner, err := runner.New(runnerConfig)
@@ -315,6 +322,14 @@ func runTestJobFile(ctx context.Context, t *testing.T, tjfi TestJobFileInfo) {
 
 		fmt.Println("::endgroup::")
 	})
+}
+
+func TestArtifactWorkflowParses(t *testing.T) {
+	workflow, err := os.Open(filepath.Join("testdata", "GHSL-2023-004", "artifacts.yml"))
+	assert.NoError(t, err)
+	defer workflow.Close()
+	_, err = model.ReadWorkflow(workflow, false)
+	assert.NoError(t, err)
 }
 
 func TestMkdirFsImplSafeResolve(t *testing.T) {
@@ -358,13 +373,8 @@ func TestDownloadArtifactFileUnsafePath(t *testing.T) {
 
 	router.ServeHTTP(rr, req)
 
-	if status := rr.Code; status != http.StatusOK {
-		assert.FailNow(fmt.Sprintf("Wrong status: %d", status))
-	}
-
-	data := rr.Body.Bytes()
-
-	assert.Equal("content", string(data))
+	assert.Equal(http.StatusBadRequest, rr.Code)
+	assert.NotContains(rr.Body.String(), "content")
 }
 
 func TestArtifactUploadBlobUnsafePath(t *testing.T) {
@@ -380,16 +390,7 @@ func TestArtifactUploadBlobUnsafePath(t *testing.T) {
 
 	router.ServeHTTP(rr, req)
 
-	if status := rr.Code; status != http.StatusOK {
-		assert.Fail("Wrong status")
-	}
-
-	response := ResponseMessage{}
-	err := json.Unmarshal(rr.Body.Bytes(), &response)
-	if err != nil {
-		panic(err)
-	}
-
-	assert.Equal("success", response.Message)
-	assert.Equal("content", string(memfs["artifact/server/path/1/some/file"].Data))
+	assert.Equal(http.StatusBadRequest, rr.Code)
+	assert.NotContains(memfs, "artifact/server/path/1/some/file")
+	assert.NotContains(memfs, "artifact/server/path/some/file")
 }

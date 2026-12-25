@@ -35,6 +35,7 @@ type Input struct {
 	containerArchitecture              string
 	containerDaemonSocket              string
 	containerOptions                   string
+	containerOptionsPolicy             string
 	noWorkflowRecurse                  bool
 	useGitIgnore                       bool
 	githubInstance                     string
@@ -71,6 +72,7 @@ type Input struct {
 	validate                           bool
 	strict                             bool
 	concurrentJobs                     int
+	cloud                              cloudInput
 }
 
 func (i *Input) resolve(path string) string {

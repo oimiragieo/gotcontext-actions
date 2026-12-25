@@ -10,19 +10,19 @@ Session state for the next agent: [HANDOFF.md](HANDOFF.md), [backlog.md](backlog
 
 ## Project Overview
 
-**gotcontext-actions** — local GitHub Actions runner for development/CI dogfooding. Derived from [nektos/act](https://github.com/nektos/act) (MIT; see NOTICE). Module: `github.com/oimiragieo/gotcontext-actions`. Go **1.26+** (see `go.mod`). Compatibility is intentionally incomplete — [PARITY.md](PARITY.md).
+**gotcontext-actions** — GitHub Actions runner for a local machine or an ephemeral cloud machine (`--cloud gcp|runpod`, see [docs/cloud.md](docs/cloud.md)). Derived from [nektos/act](https://github.com/nektos/act) (MIT; see NOTICE). Module: `github.com/oimiragieo/gotcontext-actions`. Go **1.26+** (see `go.mod`). Compatibility is intentionally incomplete — [PARITY.md](PARITY.md).
 
 ## Common Commands
 
 - `make build` — binary to `dist/local/act`
 - `make test` / `make lint-go` / `make format` / `make tidy` / `make pr`
-- **Merge gate (preferred):** `CGO_ENABLED=1 go test -race -count=1 -timeout 120s ./internal/common/ ./internal/model/`
+- **Merge gate (preferred):** `CGO_ENABLED=1 go test -race -count=1 -timeout 180s ./internal/common/ ./internal/model/ ./internal/cloud/`
 - `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` — require a real “0 affecting” line; exit 0 alone is not enough
 - Full `go test ./...` is heavy (Docker/live clones); not the merge gate
 
 ## Architecture
 
-Layout: thin `cmd/*` → `internal/cli` → `internal/runner` → adapters (`container`, `artifacts`, `oidc`, …). Expressions: `internal/expr`. Domain: `internal/model`, `internal/common`.
+Layout: thin `cmd/*` → `internal/cli` → `internal/runner` → adapters (`container`, `artifacts`, `oidc`, …). `internal/cli` → `internal/cloud` for `--cloud`: it uploads the repo and a linux/amd64 build of this program to a new machine and runs the normal CLI there. Expressions: `internal/expr`. Domain: `internal/model`, `internal/common`.
 
 Fitness: golangci **depguard** (adapters must not import `runner`/`cli`). No `go-arch-lint` gate.
 
@@ -42,3 +42,13 @@ testify; fixtures under `internal/runner/testdata/` (vendored action `node_modul
 - Race needs per-step `CGO_ENABLED=1` when workflow sets global `0`.
 - `moby/go-archive` v0.3+: use `compression.None`, not `archive.Uncompressed`.
 - “govulncheck clean” expires when the Go patch line moves — re-run on tip before claiming.
+
+## Cloud runs (2026-12)
+
+- Every new CLI flag needs an entry in `cloudFlags` (`internal/cli/cloud.go`): forwarded, handled, or left out to be refused. `TestCloudFlagsExist` checks the table against the real flags.
+- Teardown is registered before the create call and ignores cancellation. Do not call the provider before that `defer` in `cloud.Run`.
+- The provider-side limit is the backstop for a dead client: GCP `--max-run-duration` + `DELETE`, Runpod `timeout` on the pod's main process + `terminateOnExit`. Keep both when touching `gcp.go` / `runpod.go`.
+- Container-Optimized OS mounts `/home`, `/var` and `/tmp` noexec; the run directory is under `/var/lib/google`. cloud-init `ssh_keys` does not set the host key there, the startup script does.
+- Runpod: REST API v2 at `https://api.runpod.io/v2` (v1 is gone). Pods are containers without Docker, so jobs run with `-self-hosted`.
+- Live cloud tests cost money and are not in CI. Unit tests use an in-process SSH server (`internal/cloud/cloud_test.go`) and skip on Windows.
+

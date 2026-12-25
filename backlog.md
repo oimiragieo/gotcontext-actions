@@ -1,53 +1,38 @@
 # Backlog — gotcontext-actions
 
-Honest state + receipts. Newest closeout: **2026-10-09**. Tip verified at write time: see `.orchestrator/state.json` / `git log -1`.
+Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephemeral-runners` (local only, not pushed). Tip: `git log -1`.
 
-## P0 — security / CI signal (next session)
+## Open
 
-| ID | Item | State | Receipt |
+| ID | Item | State | Note |
 | --- | --- | --- | --- |
-| B1 | Bump Go toolchain past `1.26.8` → **`1.26.9`** (stdlib `net/http`, `crypto/tls`, `net/textproto` findings) | **OPEN** | `govulncheck ./...` on `284a2db` / tip at closeout: *Your code is affected by 10 vulnerabilities from the Go standard library*; Fixed in `go1.26.9`. Do **not** treat earlier “0 affecting” claim as still true. |
-| B2 | Bump `golang.org/x/net` → **`v0.60.0`** (co-required with several stdlib/http findings) | **OPEN** | Same `govulncheck` run lists Fixed in `golang.org/x/net@v0.60.0`. Land on tip after B1; do not fold into Dependabot mega-PR #18. |
-| B3 | Remote `checks` lint debt (gocyclo `execAsDocker` / `newJobExecutor`, gosec G114 OIDC Serve, depguard `artifacts`→`runner` in `server_test.go`, unused `loadJobResult`, nolintlint) | **OPEN** | Observed on Dependabot/session PRs; host tests often green while lint red. Not caused by crypto/go-git bumps. |
-| B4 | Snapshot/Chocolatey: missing `dist/act_windows_*` → choco `cp` fails | **OPEN** | Known on PR #8/#10 era runs; GoReleaser can succeed while Windows artifact path missing. |
-
-## P1 — Dependabot leftovers (one PR at a time)
-
-| ID | Item | State | Receipt |
-| --- | --- | --- | --- |
-| B5 | [#7](https://github.com/oimiragieo/gotcontext-actions/pull/7) `otel/sdk` 1.43→1.45 | **OPEN** | Leave alone until B1/B2 if it churns `go.mod`. Prefer tip `go get` if stale. |
-| B6 | [#18](https://github.com/oimiragieo/gotcontext-actions/pull/18) gomod group (18 updates) | **OPEN — do not merge with single security bumps** | Replaces older #1/#14 mega-bumps. High blast radius (docker/moby/etc.). |
-| B7 | [#5](https://github.com/oimiragieo/gotcontext-actions/pull/5) GitHub Actions group (11 updates) | **OPEN** | Touches merge gate (setup-go, megalinter majors). Separate from Go module security. |
-
-## P2 — product gaps vs Rehearse (not started)
-
-| ID | Item | State | Receipt |
-| --- | --- | --- | --- |
-| B8 | Host-mode speed path (less Docker for local feedback) | **NOT STARTED** | README “What to do next”; competitor gap only. |
+| C1 | Publish a release from this repository | **OPEN — owner action** | No release exists (`gh release list` is empty). Until one does, `--cloud` on Windows/macOS needs `--cloud-runner`; the install-from-release path in `internal/cloud/ssh.go` has never run against a real release. |
+| C2 | Merge pull request [#23](https://github.com/oimiragieo/gotcontext-actions/pull/23) | **OPEN — owner action** | All 16 checks pass at `177296d`. |
+| C3 | Retry a workflow when a spot VM is reclaimed | **NOT STARTED** | Today the run ends with an error and the VM is deleted. |
+| C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
+| C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
+| C6 | One machine per job | **NOT STARTED** | One machine runs the whole workflow. |
+| C7 | Size cap when fetching artifacts from the machine | **NOT STARTED** | A hostile workflow with root on the machine can send an unbounded stream. Paths are confined; size is not. |
+| B6 | Dependabot [#19](https://github.com/oimiragieo/gotcontext-actions/pull/19)/[#20](https://github.com/oimiragieo/gotcontext-actions/pull/20) gomod groups, [#21](https://github.com/oimiragieo/gotcontext-actions/pull/21)/[#22](https://github.com/oimiragieo/gotcontext-actions/pull/22) otel | **OPEN** | This branch already moves otel to v1.48.0 and the Go line to 1.26.12, so #21/#22 should close as stale once it lands. Group PRs: one at a time. |
+| B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |
 | B9 | Service-container health checks | **NOT STARTED** | Same. |
-| B10 | Watch / pre-push local runner UX | **NOT STARTED** | Same. |
+| B10 | Pre-push local runner UX | **NOT STARTED** | Same. |
+| B11 | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` Windows slash flake | **OPEN** | Not a product bug. |
+| B12 | `TestGitCloneExecutor` needs the network | **OPEN** | Timed out at 200 s under `-race` in a container on 2026-12-25. Not the merge gate. |
 
-## P3 — test / tooling hygiene
+## Done on this branch (2026-12-25)
 
-| ID | Item | State | Receipt |
-| --- | --- | --- | --- |
-| B11 | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` Windows slash flake (`C:\\` vs `C:/`) | **OPEN** | Failed during go-archive verification; unrelated to archive API. |
-| B12 | `TestGitCloneExecutor` live-network timeout under 120s race budget | **OPEN** | Timed out on go-git bump; not merge gate. Consider skip-network or longer timeout / httptest. |
-| B13 | Race CI step proven green after CGO fix | **DONE** | [PR #10](https://github.com/oimiragieo/gotcontext-actions/pull/10) run `37774733432` Race unit tests `conclusion: success`. |
-| B14 | `govulncheck` cleared go-git / crypto / go-archive module CVEs at land time | **DONE (module)** / **STALE for stdlib** | Module findings cleared after #11/#13/#15; stdlib re-opened as B1. |
-| B15 | Delete `.go-arch-lint.yml`; depguard-only fitness | **DONE** | Tip has no file; `docs/architecture/README.md` states depguard primary. |
-| B16 | Fixture `node_modules` Dependabot noise | **OPEN (document only)** | Not the Go module; do not “fix” as product deps. |
-
-## Ideas to improve next (research-backed, not scoped this session)
-
-| Idea | Why | Note |
+| ID | Item | Receipt |
 | --- | --- | --- |
-| Add `golang/govulncheck-action` (SARIF → Code Scanning) | Continuous reachable-vuln signal; Jamie Tanna / official action pattern | Wire after B1 so baseline isn’t all red |
-| Keep merge gate = short `-race` + `govulncheck`; never require full Docker `./...` | Full suite timeouts; false reds hide security merges | Already README policy — enforce in branch protection if enabled |
-| Fix Windows path normalize in host socket tests | Stops false product-bug chases | Small, high leverage |
-| One-at-a-time Dependabot; close stale PRs after tip `go get` | Learned from #3/#4 (6 behind `internal/` move) | Keep |
-| Optional: host backend / watch (Rehearse) | Product differentiation | Needs design; use skill-library-map → brainstorming / writing-plans first |
+| C0 | `--cloud gcp` and `--cloud runpod`: create, run, fetch artifacts, delete | Live runs on both providers, see `docs/cloud.md` and HANDOFF.md. |
+| B1/B2 | Go 1.26.12, `x/net` v0.65.0, `x/crypto` v0.62.0, otel v1.48.0 | `govulncheck ./...` → `No vulnerabilities found.` on go1.26.12. |
+| B3 | Lint debt | `golangci-lint` v2.11.4 on a clean Linux clone of `54db597`: `0 issues.` |
+| B4 | Snapshot/Chocolatey failure | Chocolatey and winget publishing were removed with the upstream merge; GoReleaser builds `gotcontext-actions` archives only. |
+| B16 | Fixture `node_modules` Dependabot noise | Upstream deleted the vendored fixtures; the merge took the deletion. |
+| — | Merge upstream nektos/act `9ae6f10` (80 commits) | `e4f978e`. `UPSTREAM_PIN.txt` still names the original fork point. |
+| — | Removed the version-notice request to `api.nektosact.com` | It reported OS, architecture and version to upstream's server on every run. |
 
-## Closed this wave (receipts)
+## Earlier waves
 
-- #10 CGO race step · #11 go-git 5.19.2 · #13 crypto 0.57 + Go 1.26.8 · #15 go-archive 0.3.0 + `compression.None` · #16/#17 README queue · closed Dependabot #2/#3/#4/#6/#9 (and superseding #12).
+- #10 CGO race step · #11 go-git 5.19.2 · #13 crypto 0.57 + Go 1.26.8 · #15 go-archive 0.3.0 + `compression.None` · #16/#17 README queue.
+- B13 race CI step green (PR #10 run `37774733432`) · B15 `.go-arch-lint.yml` deleted, depguard only.

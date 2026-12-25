@@ -1,0 +1,262 @@
+package cloud
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+)
+
+// fakeProvider serves "machines" from an SSH server in this process that runs
+// commands with the local shell.
+type fakeProvider struct {
+	t         *testing.T
+	root      string
+	createErr error
+	deleteErr error
+	wrongKey  bool
+
+	mu      sync.Mutex
+	created []string
+	deleted []string
+	conns   []net.Conn
+}
+
+func (p *fakeProvider) Create(_ context.Context, m Machine) (Endpoint, error) {
+	p.mu.Lock()
+	p.created = append(p.created, m.Name)
+	p.mu.Unlock()
+	if p.createErr != nil {
+		return Endpoint{}, p.createErr
+	}
+	hostKey, err := ssh.ParsePrivateKey(m.HostKey)
+	require.NoError(p.t, err)
+	if p.wrongKey {
+		hostKey, _, err = newKey()
+		require.NoError(p.t, err)
+	}
+	loginKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(m.LoginKey))
+	require.NoError(p.t, err)
+	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		if !bytes.Equal(key.Marshal(), loginKey.Marshal()) {
+			return nil, errors.New("unknown key")
+		}
+		return nil, nil
+	}}
+	config.AddHostKey(hostKey)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(p.t, err)
+	p.t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			p.mu.Lock()
+			p.conns = append(p.conns, conn)
+			p.mu.Unlock()
+			go serve(conn, config)
+		}
+	}()
+	return Endpoint{Addr: listener.Addr().String(), User: "root", Root: p.root}, nil
+}
+
+func (p *fakeProvider) Delete(ctx context.Context, name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if p.deleteErr != nil {
+		return p.deleteErr
+	}
+	p.deleted = append(p.deleted, name)
+	return nil
+}
+
+func (p *fakeProvider) dropConnections() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, conn := range p.conns {
+		conn.Close()
+	}
+}
+
+func serve(conn net.Conn, config *ssh.ServerConfig) {
+	_, chans, reqs, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	for newChannel := range chans {
+		channel, requests, err := newChannel.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			for req := range requests {
+				if req.Type != "exec" {
+					_ = req.Reply(false, nil)
+					continue
+				}
+				_ = req.Reply(true, nil)
+				var payload struct{ Command string }
+				_ = ssh.Unmarshal(req.Payload, &payload)
+				go func() {
+					cmd := exec.Command("sh", "-c", payload.Command) //nolint:gosec // the fake machine runs what the client sends
+					cmd.Stdin, cmd.Stdout, cmd.Stderr = channel, channel, channel.Stderr()
+					_ = cmd.Run()
+					status := struct{ Status uint32 }{uint32(cmd.ProcessState.ExitCode())}
+					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(status))
+					channel.Close()
+				}()
+			}
+		}()
+	}
+}
+
+// syncBuffer takes stdout and stderr, which arrive on separate goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func runOnFake(ctx context.Context, t *testing.T, p *fakeProvider, runner string) (stdout, artifacts string, err error) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake machine needs a POSIX shell")
+	}
+	dialRetryDelay, teardownRetryDelay = 10*time.Millisecond, 10*time.Millisecond
+	p.t = t
+	p.root = filepath.Join(t.TempDir(), "machine's root")
+	workdir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workdir, "hello.txt"), []byte("hello"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workdir, ".gitignore"), []byte("ignored\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workdir, "ignored"), []byte("x"), 0o600))
+	runnerPath := filepath.Join(t.TempDir(), "runner")
+	require.NoError(t, os.WriteFile(runnerPath, []byte("#!/bin/sh\n"+runner), 0o600))
+	artifacts = t.TempDir()
+	var out syncBuffer
+	err = Run(ctx, Options{
+		Provider:    p,
+		Machine:     Machine{MaxDuration: time.Minute},
+		Workdir:     workdir,
+		Files:       map[string][]byte{"secrets.yml": []byte("TOKEN: s3cret\n")},
+		RunnerPath:  runnerPath,
+		Args:        []string{"push", "--input=it's $HOME"},
+		ArtifactDir: artifacts,
+		RunID:       "1",
+		Stdout:      &out,
+		Stderr:      &out,
+	})
+	return string(out.buf), artifacts, err
+}
+
+func TestRun(t *testing.T) {
+	p := &fakeProvider{}
+	out, artifacts, err := runOnFake(context.Background(), t, p, `
+echo "args: $*"
+ls repo
+stat -c %a secrets.yml
+cat repo/hello.txt secrets.yml
+mkdir -p artifacts/1/result artifacts/2 && echo data > artifacts/1/result/a.txt && echo other > artifacts/2/b.txt`)
+	require.NoError(t, err)
+	assert.Contains(t, out, "args: push --input=it's $HOME")
+	assert.Contains(t, out, "600\nhelloTOKEN: s3cret")
+	assert.NotContains(t, out, "ignored")
+	content, err := os.ReadFile(filepath.Join(artifacts, "1", "result", "a.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "data\n", string(content))
+	assert.NoDirExists(t, filepath.Join(artifacts, "2"), "only this run's artifacts are fetched")
+	assert.Len(t, p.created, 1)
+	assert.Equal(t, p.created, p.deleted)
+}
+
+func TestRunDeletesMachineAfterFailure(t *testing.T) {
+	t.Run("workflow fails", func(t *testing.T) {
+		p := &fakeProvider{}
+		_, artifacts, err := runOnFake(context.Background(), t, p, "mkdir artifacts/1; echo log > artifacts/1/log; exit 3")
+		require.ErrorContains(t, err, "exit status 3")
+		assert.FileExists(t, filepath.Join(artifacts, "1", "log"))
+		assert.Equal(t, p.created, p.deleted)
+	})
+	t.Run("create fails after the machine may have started", func(t *testing.T) {
+		p := &fakeProvider{createErr: errors.New("response lost")}
+		_, _, err := runOnFake(context.Background(), t, p, "")
+		require.ErrorContains(t, err, "response lost")
+		assert.Equal(t, p.created, p.deleted)
+	})
+	t.Run("unexpected host key", func(t *testing.T) {
+		p := &fakeProvider{wrongKey: true}
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		_, _, err := runOnFake(ctx, t, p, "")
+		require.Error(t, err)
+		assert.NoDirExists(t, p.root, "nothing may be uploaded to an unverified machine")
+		assert.Equal(t, p.created, p.deleted)
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		p := &fakeProvider{}
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Second, cancel)
+		_, _, err := runOnFake(ctx, t, p, "exec sleep 20")
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, p.created, p.deleted)
+	})
+	t.Run("machine disappears", func(t *testing.T) {
+		p := &fakeProvider{}
+		time.AfterFunc(time.Second, p.dropConnections)
+		_, _, err := runOnFake(context.Background(), t, p, "exec sleep 20")
+		require.ErrorContains(t, err, "lost the cloud machine")
+		assert.Equal(t, p.created, p.deleted)
+	})
+}
+
+func TestRunReportsFailedDelete(t *testing.T) {
+	p := &fakeProvider{deleteErr: errors.New("api down")}
+	_, _, err := runOnFake(context.Background(), t, p, "exit 0")
+	require.ErrorContains(t, err, "MAY STILL BE BILLING")
+	assert.ErrorContains(t, err, p.created[0])
+}
+
+func TestRunRejectsShortDuration(t *testing.T) {
+	p := &fakeProvider{}
+	require.Error(t, Run(context.Background(), Options{Provider: p}))
+	require.Error(t, Run(context.Background(), Options{Provider: p, Machine: Machine{MaxDuration: time.Hour}, ArtifactDir: "a", RunID: "../x"}))
+	assert.Empty(t, p.created)
+}
+
+func TestExtractStaysInsideDestination(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	require.NoError(t, writeFile(tw, "../evil", 0o600, 1, strings.NewReader("x")))
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	parent := t.TempDir()
+	_, err := extract(&buf, filepath.Join(parent, "artifacts"))
+	require.Error(t, err)
+	assert.NoFileExists(t, filepath.Join(parent, "evil"))
+}

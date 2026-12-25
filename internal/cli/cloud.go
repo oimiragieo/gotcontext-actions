@@ -1,0 +1,378 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/cloud"
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	"github.com/oimiragieo/gotcontext-actions/internal/model"
+)
+
+type cloudInput struct {
+	provider    string
+	machine     string
+	zones       []string
+	project     string
+	podImage    string
+	diskGB      int
+	maxDuration time.Duration
+	runner      string
+}
+
+func (c *cloudInput) addFlags(flags *pflag.FlagSet) {
+	flags.StringVar(&c.provider, "cloud", "", "Run on a new cloud machine and delete it afterwards: gcp (spot VM) or runpod (pod, no Docker inside)")
+	flags.StringVar(&c.machine, "cloud-machine", "", "Machine type. gcp: default e2-standard-4. runpod: <cpu flavor>-<vCPUs> or a GPU ID, default cpu3g-4")
+	flags.StringArrayVar(&c.zones, "cloud-zone", nil, "Zone (gcp) or data center ID (runpod). Repeat it to allow several")
+	flags.StringVar(&c.project, "cloud-project", "", "Google Cloud project. Defaults to the gcloud project")
+	flags.StringVar(&c.podImage, "cloud-pod-image", "", "Image for the runpod pod, it must contain sshd. Defaults to "+cloud.RunPodImage)
+	flags.IntVar(&c.diskGB, "cloud-disk", 0, "Disk size in GB. 0 uses the provider default")
+	flags.DurationVar(&c.maxDuration, "cloud-max-duration", time.Hour, "The provider deletes the machine after this time, even if this computer is offline")
+	flags.StringVar(&c.runner, "cloud-runner", "", "linux/amd64 build of this program to upload. Defaults to this program on linux/amd64, otherwise to the release of the same version")
+}
+
+type cloudFlag int
+
+const (
+	// cloudForward flags are passed to the runner on the machine unchanged.
+	cloudForward cloudFlag = iota + 1
+	// cloudHandled flags are resolved here, or have no meaning on a machine that is deleted.
+	cloudHandled
+)
+
+// cloudFlags decides what happens to each flag the user set. A flag that is
+// not listed is refused, so a new flag cannot be dropped silently.
+var cloudFlags = map[string]cloudFlag{
+	"job":                                cloudForward,
+	"matrix":                             cloudForward,
+	"pull":                               cloudForward,
+	"rebuild":                            cloudForward,
+	"defaultbranch":                      cloudForward,
+	"remote-name":                        cloudForward,
+	"privileged":                         cloudForward,
+	"userns":                             cloudForward,
+	"use-gitignore":                      cloudForward,
+	"container-cap-add":                  cloudForward,
+	"container-cap-drop":                 cloudForward,
+	"container-architecture":             cloudForward,
+	"container-options":                  cloudForward,
+	"container-options-policy":           cloudForward,
+	"actor":                              cloudForward,
+	"no-recurse":                         cloudForward,
+	"strict":                             cloudForward,
+	"strict-platforms":                   cloudForward,
+	"verbose":                            cloudForward,
+	"json":                               cloudForward,
+	"quiet":                              cloudForward,
+	"log-prefix-job-id":                  cloudForward,
+	"insecure-secrets":                   cloudForward,
+	"github-instance":                    cloudForward,
+	"replace-ghe-action-with-github-com": cloudForward,
+	"no-artifact-server":                 cloudForward,
+	"no-cache-server":                    cloudForward,
+	"no-skip-checkout":                   cloudForward,
+	"oidc-mock":                          cloudForward,
+	"network":                            cloudForward,
+	"use-new-action-cache":               cloudForward,
+	"concurrent-jobs":                    cloudForward,
+
+	"cloud":                   cloudHandled,
+	"cloud-machine":           cloudHandled,
+	"cloud-zone":              cloudHandled,
+	"cloud-project":           cloudHandled,
+	"cloud-pod-image":         cloudHandled,
+	"cloud-disk":              cloudHandled,
+	"cloud-max-duration":      cloudHandled,
+	"cloud-runner":            cloudHandled,
+	"directory":               cloudHandled,
+	"workflows":               cloudHandled,
+	"eventpath":               cloudHandled,
+	"detect-event":            cloudHandled,
+	"platform":                cloudHandled,
+	"secret":                  cloudHandled,
+	"secret-file":             cloudHandled,
+	"var":                     cloudHandled,
+	"var-file":                cloudHandled,
+	"env":                     cloudHandled,
+	"env-file":                cloudHandled,
+	"input":                   cloudHandled,
+	"input-file":              cloudHandled,
+	"env-secret-file":         cloudHandled,
+	"env-var-file":            cloudHandled,
+	"artifact-server-path":    cloudHandled,
+	"artifact-server-addr":    cloudHandled,
+	"artifact-server-port":    cloudHandled,
+	"cache-server-path":       cloudHandled,
+	"cache-server-addr":       cloudHandled,
+	"cache-server-port":       cloudHandled,
+	"action-cache-path":       cloudHandled,
+	"container-daemon-socket": cloudHandled,
+	"reuse":                   cloudHandled,
+	"rm":                      cloudHandled,
+	"bind":                    cloudHandled,
+	trustProjectActrcFlag:     cloudHandled,
+}
+
+type cloudRun struct {
+	plan                        *model.Plan
+	eventName                   string
+	envs, inputs, secrets, vars map[string]string
+}
+
+func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run cloudRun) error {
+	// One Ctrl+C has to stop the run and start the teardown.
+	ctx, cancel := common.EarlyCancelContext(ctx)
+	defer cancel()
+
+	options, err := cloudOptions(cmd, input, run)
+	if err != nil {
+		return err
+	}
+	if options.Provider, err = input.cloud.newProvider(run.plan); err != nil {
+		return err
+	}
+	if options.RunnerPath, err = cloudRunner(ctx, input.cloud.runner, cmd.Version); err != nil {
+		return err
+	}
+	return cloud.Run(ctx, options)
+}
+
+func (c *cloudInput) newProvider(plan *model.Plan) (cloud.Provider, error) {
+	switch c.provider {
+	case cloud.GCP:
+		if c.podImage != "" {
+			return nil, errors.New("--cloud-pod-image only applies to --cloud runpod")
+		}
+		return &cloud.GCPProvider{Project: c.project}, nil
+	case cloud.RunPod:
+		if c.project != "" {
+			return nil, errors.New("--cloud-project only applies to --cloud gcp")
+		}
+		if reason := needsDocker(plan); reason != "" {
+			return nil, fmt.Errorf("%s, and a Runpod pod has no Docker daemon; use --cloud gcp", reason)
+		}
+		key, err := cloud.RunPodAPIKey()
+		if err != nil {
+			return nil, err
+		}
+		return &cloud.RunPodProvider{APIKey: key, Image: c.podImage}, nil
+	}
+	return nil, fmt.Errorf("unknown cloud %q, use %s or %s", c.provider, cloud.GCP, cloud.RunPod)
+}
+
+// dockerCommand matches docker used as a command, not as a word in other text.
+var dockerCommand = regexp.MustCompile(`(?m)(^|[;&|(]|\bsudo)\s*docker(-compose)?\s+(build|buildx|compose|run|push|pull|login|up)\b`)
+
+// needsDocker names the first job that cannot run without Docker. Actions
+// that use Docker internally are only known once they are downloaded, so
+// those still fail during the run.
+func needsDocker(plan *model.Plan) string {
+	for _, stage := range plan.Stages {
+		for _, run := range stage.Runs {
+			job := run.Job()
+			if job.Container() != nil {
+				return fmt.Sprintf("job %q runs in a container", run.JobID)
+			}
+			if len(job.Services) > 0 {
+				return fmt.Sprintf("job %q uses service containers", run.JobID)
+			}
+			for _, step := range job.Steps {
+				if step == nil {
+					continue
+				}
+				if strings.HasPrefix(step.Uses, "docker://") || strings.HasPrefix(step.Uses, "docker/") {
+					return fmt.Sprintf("job %q uses %s", run.JobID, step.Uses)
+				}
+				if dockerCommand.MatchString(step.Run) {
+					return fmt.Sprintf("job %q runs a docker command", run.JobID)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// cloudRunner returns the runner to upload, or "" when the machine can
+// install the release. It checks that here, before a machine costs money.
+func cloudRunner(ctx context.Context, path, version string) (string, error) {
+	if path != "" {
+		_, err := os.Stat(path)
+		return path, err
+	}
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		return os.Executable()
+	}
+	missing := fmt.Errorf("version %s has no published release to install on the cloud machine. "+
+		"Build one with GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o runner-linux ./cmd/gotcontext-actions and pass --cloud-runner runner-linux", version)
+	if !releaseVersion.MatchString(version) {
+		return "", missing
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, cloud.ReleaseURL(version), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", missing
+	}
+	return "", nil
+}
+
+// cloudOptions turns the local command line into one for the machine. Values
+// go into uploaded files, not arguments, so they do not show up in process lists.
+func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options, error) {
+	workdir := input.Workdir()
+	workflows, err := filepath.Rel(workdir, input.WorkflowsPath())
+	if err != nil || !filepath.IsLocal(workflows) {
+		return cloud.Options{}, fmt.Errorf("--cloud needs the workflows inside %s, which is what gets uploaded", workdir)
+	}
+	socket, err := input.cloud.daemonSocket(input.containerDaemonSocket)
+	if err != nil {
+		return cloud.Options{}, err
+	}
+	args := []string{"--directory=repo", "--workflows=" + filepath.ToSlash(workflows), "--container-daemon-socket=" + socket}
+
+	forwarded, err := cloudForwardedArgs(cmd)
+	if err != nil {
+		return cloud.Options{}, err
+	}
+	args = append(args, forwarded...)
+	args = append(args, input.cloud.platformArgs(input)...)
+
+	files := map[string][]byte{}
+	for _, values := range []struct {
+		flag, name string
+		values     map[string]string
+	}{
+		{"--secret-file", "secrets.yml", run.secrets},
+		{"--var-file", "vars.yml", run.vars},
+		{"--env-file", "env.yml", run.envs},
+		{"--input-file", "inputs.yml", run.inputs},
+	} {
+		if files[values.name], err = yaml.Marshal(values.values); err != nil {
+			return cloud.Options{}, err
+		}
+		// Relative to --directory.
+		args = append(args, values.flag+"=../"+values.name)
+	}
+	if input.eventPath != "" {
+		if files["event.json"], err = os.ReadFile(input.EventPath()); err != nil {
+			return cloud.Options{}, err
+		}
+		args = append(args, "--eventpath=../event.json")
+	}
+	for flag, specs := range map[string][]string{"env-secret-file": input.environmentSecrets, "env-var-file": input.environmentVars} {
+		for i, spec := range specs {
+			environment, path, ok := strings.Cut(spec, "=")
+			if !ok {
+				return cloud.Options{}, fmt.Errorf("invalid --%s %q, expected name=path", flag, spec)
+			}
+			name := fmt.Sprintf("%s-%d", flag, i)
+			if files[name], err = os.ReadFile(path); err != nil {
+				return cloud.Options{}, err
+			}
+			// Relative to the process, unlike the files above.
+			args = append(args, fmt.Sprintf("--%s=%s=%s", flag, environment, name))
+		}
+	}
+
+	artifactDir := ""
+	if !input.noArtifactServer {
+		args = append(args, "--artifact-server-path=artifacts")
+		if artifactDir = input.artifactServerPath; artifactDir == "" {
+			artifactDir = filepath.Join(CacheHomeDir, "artifacts")
+		}
+	}
+	// Last and after "--": the name can come from a workflow file, and must not be read as a flag.
+	args = append(args, "--", run.eventName)
+	return cloud.Options{
+		Machine: cloud.Machine{
+			Type:        input.cloud.machine,
+			Zones:       input.cloud.zones,
+			DiskGB:      input.cloud.diskGB,
+			MaxDuration: input.cloud.maxDuration,
+		},
+		Workdir:     workdir,
+		NoGitIgnore: !input.useGitIgnore,
+		Files:       files,
+		Version:     cmd.Version,
+		Args:        args,
+		ArtifactDir: artifactDir,
+		RunID:       run.envs["GITHUB_RUN_ID"],
+		Stdout:      os.Stdout,
+		Stderr:      os.Stderr,
+	}, nil
+}
+
+func cloudForwardedArgs(cmd *cobra.Command) ([]string, error) {
+	var args, refused []string
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		switch cloudFlags[f.Name] {
+		case cloudHandled:
+		case cloudForward:
+			if list, ok := f.Value.(pflag.SliceValue); ok {
+				for _, value := range list.GetSlice() {
+					args = append(args, "--"+f.Name+"="+value)
+				}
+				return
+			}
+			args = append(args, "--"+f.Name+"="+f.Value.String())
+		default:
+			refused = append(refused, "--"+f.Name)
+		}
+	})
+	if len(refused) > 0 {
+		return nil, fmt.Errorf("not supported together with --cloud: %s", strings.Join(refused, ", "))
+	}
+	return args, nil
+}
+
+// platformArgs maps every known label to the pod itself on Runpod, which has
+// no Docker to run images with.
+func (c *cloudInput) platformArgs(input *Input) []string {
+	var args []string
+	if c.provider != cloud.RunPod {
+		for _, platform := range input.platforms {
+			args = append(args, "--platform="+platform)
+		}
+		return args
+	}
+	for label := range input.newPlatforms() {
+		args = append(args, "--platform="+label+"="+common.HostPlatformImage)
+	}
+	slices.Sort(args)
+	return args
+}
+
+// daemonSocket keeps the user's choice not to mount the Docker socket into
+// job containers. A socket path would name a file on this computer.
+func (c *cloudInput) daemonSocket(requested string) (string, error) {
+	if c.provider == cloud.RunPod || requested == "-" {
+		return "-", nil
+	}
+	if requested != "" {
+		return "", errors.New("--container-daemon-socket names a socket on this computer; with --cloud only - is supported")
+	}
+	return "", nil
+}
