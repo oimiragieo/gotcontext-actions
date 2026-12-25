@@ -10,7 +10,7 @@ GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext
 
 - Path: `C:\dev\projects\gotcontext-actions`
 - Remote: `https://github.com/oimiragieo/gotcontext-actions.git`
-- Branch: `feat/cloud-ephemeral-runners`, **pushed, pull request open**. `main` is unchanged at `f13736c`.
+- Branch: `feat/cloud-ephemeral-runners`, pushed, pull request [#23](https://github.com/oimiragieo/gotcontext-actions/pull/23). `main` is unchanged at `f13736c`.
 
 ## Commits on the branch
 
@@ -39,9 +39,12 @@ GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext
 | Refusals cost nothing | No release to install, no `gcloud`, a Docker job on Runpod and `--watch` each failed with a clear error and no machine was created. |
 | Short suite | `go test -short ./...` in a Linux container on `8b1545b`: all 16 packages `ok`. Not repeated for `54db597`, which only adds a check in `internal/cloud/gcp.go`. |
 
+## Remote CI
+
+All 16 checks on pull request #23 pass at `177296d` (2026-12-25), including the four Linux test shards, lint and snapshot, which were red on `main` before this branch. Fixed on the way: stale `pkg/` paths in the fixture build, codespell, Dependabot and gitleaks configuration; a local action read before checkout that kept a wrong fallback; a read-only helper file that failed the second run in the same directory; a fixture that assumed the upstream owner.
+
 ## Not verified
 
-- **Remote CI.** Nothing was pushed, so GitHub-hosted runners have not run this branch.
 - **Install from a release.** On Windows and macOS the cloud machine installs the release that matches the client's version. No release exists, so that path has never run. All live runs used `--cloud-runner` with a cross-compiled binary from a Windows client.
 - **A Linux client uploading itself.** Covered by unit tests through the same code path as `--cloud-runner`, not run live.
 - **A real spot reclaim.** Simulated only, by dropping the connection in a unit test.

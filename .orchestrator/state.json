@@ -6,7 +6,7 @@
   "branch": "feat/cloud-ephemeral-runners",
   "branch_pushed": true,
   "main_sha": "f13736c47051ed87cdfc72d947a908af56c2f1ca",
-  "code_sha_verified": "54db597",
+  "code_sha_verified": "177296d",
   "upstream_merged": "nektos/act 9ae6f10002ba61c3af7112d2a2df1458e22d872a",
   "worktrees": [],
   "open_prs": [
@@ -21,7 +21,7 @@
     "lint": "golangci-lint v2.11.4: 0 issues (Linux container, clean clone of 54db597)",
     "short_suite": "go test -short ./...: 16 packages ok (Linux container, clean clone of 8b1545b)",
     "govulncheck": "No vulnerabilities found. (go1.26.12, 2026-12-25)",
-    "remote_ci": "not run, branch not pushed"
+    "remote_ci": "16 of 16 checks pass on PR #23 at 177296d (2026-12-25)"
   },
   "cloud": {
     "providers": [

@@ -7,7 +7,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | ID | Item | State | Note |
 | --- | --- | --- | --- |
 | C1 | Publish a release from this repository | **OPEN — owner action** | No release exists (`gh release list` is empty). Until one does, `--cloud` on Windows/macOS needs `--cloud-runner`; the install-from-release path in `internal/cloud/ssh.go` has never run against a real release. |
-| C2 | Push the branch and let remote CI run | **OPEN — owner action** | Everything below was verified locally and in Linux containers, not on GitHub's runners. |
+| C2 | Merge pull request [#23](https://github.com/oimiragieo/gotcontext-actions/pull/23) | **OPEN — owner action** | All 16 checks pass at `177296d`. |
 | C3 | Retry a workflow when a spot VM is reclaimed | **NOT STARTED** | Today the run ends with an error and the VM is deleted. |
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
 | C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
