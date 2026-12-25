@@ -1,37 +1,37 @@
 # gotcontext-actions
 
-Local GitHub Actions runner for development and CI dogfooding.
+A GitHub Actions runner for your own computer, or for a cloud machine that exists only for one run.
 
 **Derived from [nektos/act](https://github.com/nektos/act)** (MIT). See [NOTICE](NOTICE) and [LICENSE](LICENSE). Upstream project: [nektos/act](https://github.com/nektos/act). This is not an official nektos product.
 
 Compatibility with GitHub Actions is intentionally incomplete; see [PARITY.md](PARITY.md). Layout notes are in [docs/architecture/README.md](docs/architecture/README.md).
 
+## Run in the cloud
+
+```sh
+gotcontext-actions push --cloud gcp      # spot VM with Docker
+gotcontext-actions push --cloud runpod   # pod, CPU or GPU, no Docker inside
+```
+
+The machine is created for the run and deleted after it, whether the workflow passes, fails or is cancelled. The provider also removes it after `--cloud-max-duration` (default one hour) if this computer goes away. Setup, flags, security notes and limits are in [docs/cloud.md](docs/cloud.md).
+
 ## What a new session should trust
 
-Local merge gate: `go test -race -count=1 -timeout 120s ./internal/common/ ./internal/model/` (with `CGO_ENABLED=1` for race). Full `go test ./...` (Docker plus live clones) is not the merge gate.
+Local merge gate: `CGO_ENABLED=1 go test -race -count=1 -timeout 180s ./internal/common/ ./internal/model/ ./internal/cloud/`. Full `go test ./...` (Docker plus live clones) is not the merge gate.
+
+Receipts for the current branch are in [HANDOFF.md](HANDOFF.md); open work is in [backlog.md](backlog.md).
 
 | Result | Evidence |
 | --- | --- |
-| Worked, after a seen failure | `06f6b2c` ThenError, scalar `concurrency`, job-result lock, action-cache lock, Node 22 defaults. `TestGetGitHubContext` failed first because the git remote is `oimiragieo/gotcontext-actions`. |
-| Worked | `3f5bcb2` `queue: single` waits; `queue: max` overlaps; `cancel-in-progress` still cancels. `go test -run Concurrency ./internal/common` |
-| Worked, after a seen failure | `00f7451` moves Cobra to `internal/cli` and expressions to `internal/expr`. `hashFiles` returned empty hashes on Windows until patterns were slash-normalized. `go test -race ./internal/common/ ./internal/model/` failed on unsynchronized counters in `TestNewParallelExecutor`, then passed after the test mutex. |
-| Worked | Hermetic step summary at `d297ae6`. OIDC mock, `--strict-platforms`, `--env-secret-file`, `--env-var-file`, `--step-summary-file`. |
-| Worked | Branch `deps/x-crypto-0.52-x-net-0.55`: `go get` crypto `v0.52.0` then net `v0.55.0` + `go mod tidy`. Race short tests passed. Stale Dependabot #3/#4 were 6 commits behind `main` (pre-`internal/` layout); closed after this tip landing. |
-| Worked | Deleted `.go-arch-lint.yml`. Architecture fitness remains golangci **depguard** only (adapters must not import `runner`/`cli`). |
-| Worked | Race CI: workflow keeps global `CGO_ENABLED=0`, but the “Race unit tests” step sets `CGO_ENABLED=1` so `-race` works on Linux (`3cb9ce2` / #10). |
-| Worked | `go-git/v5` → `v5.19.2` (path traversal / symlink advisories). Race on `./internal/common/` + `./internal/model/` passed. Live `TestGitCloneExecutor` can timeout on network clones — not the merge gate. |
-| Worked | `golang.org/x/crypto` → `v0.57.0`; module `go` → `1.26.8`. Race short tests passed. `govulncheck` crypto SSH findings cleared. |
-| Worked, after a seen failure | `moby/go-archive` → `v0.3.0`. `archive.Uncompressed` removed upstream — use `compression.None` in `docker_build.go`. Module CVEs cleared at land time. |
-| Do not treat as proven | Remote CI fully green (lint/snapshot debt may remain). Full `go test ./...`. Dependabot #18 (gomod group), #5 (Actions), #7 (otel) still open. |
-| Do not treat as cleared | Closeout `govulncheck` on Go `1.26.8`: **10 stdlib findings** (fixed in `go1.26.9`) + `x/net` → `v0.60.0`. See backlog B1/B2. |
-| Do not "fix" as product bugs | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` can fail on Windows path slash style (`C:\\` vs `C:/`); unrelated to go-archive. |
-| Do not "fix" as product bugs | Empty tensor-grep blast-radius means gopls was missing, not that a symbol has zero callers. Vendored `internal/runner/testdata/actions/**/node_modules` is fixture payload, not the Go module. Remote lint/snapshot failures on Dependabot PRs were pre-existing (gocyclo, Windows GoReleaser/Chocolatey), not caused by crypto/net bumps. |
+| Worked | `--cloud gcp` and `--cloud runpod`, run live on 2026-12-25: workflow with a service container, a secret and an artifact on gcp; `actions/setup-node` and an artifact on Runpod. Both machines were gone afterwards. |
+| Worked | Client killed mid-run on both providers with a 3 minute limit: each provider removed its machine without the client. |
+| Worked | Upstream nektos/act `9ae6f10` merged. Go 1.26.12. `govulncheck ./...`: `No vulnerabilities found.` |
+| Worked | `golangci-lint` v2.11.4 on a clean Linux clone: `0 issues`. |
+| Do not treat as proven | Remote CI. The branch is not pushed, so no GitHub-hosted run has seen it. |
+| Do not treat as proven | Installing the runner from a release on the cloud machine. No release exists yet, so only `--cloud-runner` and the linux/amd64 self-upload path are exercised. |
+| Do not "fix" as product bugs | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` can fail on Windows path slash style. `TestGitCloneExecutor` needs the network and can time out. |
 
-Binaries: `cmd/gotcontext-actions` and `cmd/act` call `internal/cli`. Package `internal/model` was left in place on purpose.
-
-## What to do next
-
-See [backlog.md](backlog.md) and [HANDOFF.md](HANDOFF.md). P0 next: Go **1.26.9** + `golang.org/x/net` **v0.60.0** (`govulncheck` still red on stdlib at `go 1.26.8`). Then Dependabot [#7](https://github.com/oimiragieo/gotcontext-actions/pull/7) alone if needed; do not merge gomod mega [#18](https://github.com/oimiragieo/gotcontext-actions/pull/18) or Actions mega [#5](https://github.com/oimiragieo/gotcontext-actions/pull/5) with single security bumps. Snapshot/Chocolatey and lint debt are separate. Rehearse product gaps are not started.
+Binaries: `cmd/gotcontext-actions` and `cmd/act` call `internal/cli`.
 
 ## Overview
 
@@ -70,7 +70,7 @@ Want to contribute to act? Awesome! Check out the [contributing guidelines](CONT
 
 ## Manually building from source
 
-- Install Go tools 1.25+ - (<https://golang.org/doc/install>)
+- Install Go tools 1.26+ - (<https://golang.org/doc/install>)
 - Clone this repo `git clone https://github.com/oimiragieo/gotcontext-actions.git`
 - Run unit tests with `make test`
 - Build and install: `make install`

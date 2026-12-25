@@ -1,29 +1,40 @@
 {
   "project": "gotcontext-actions",
   "repo": "oimiragieo/gotcontext-actions",
-  "updated_at": "2026-10-09T22:08:00Z",
-  "closeout": "2026-10-09",
-  "branch": "main",
-  "final_sha_at_closeout_write": "4865fce931afda34e8a5a71f8a1341ab44b8362b",
-  "ahead_of_origin": 0,
+  "updated_at": "2026-12-25T20:30:00Z",
+  "closeout": "2026-12-25",
+  "branch": "feat/cloud-ephemeral-runners",
+  "branch_pushed": false,
+  "main_sha": "f13736c47051ed87cdfc72d947a908af56c2f1ca",
+  "code_sha_verified": "54db597",
+  "upstream_merged": "nektos/act 9ae6f10002ba61c3af7112d2a2df1458e22d872a",
   "worktrees": [],
   "open_prs": [
-    5,
-    7,
-    18
+    19,
+    20,
+    21,
+    22
   ],
   "merge_gate": {
-    "command": "CGO_ENABLED=1 go test -race -count=1 -timeout 120s ./internal/common/ ./internal/model/",
-    "last_local_result": "pass",
-    "govulncheck": "FAIL — 10 stdlib findings; needs go1.26.9 + x/net v0.60.0 (backlog B1/B2)"
+    "command": "CGO_ENABLED=1 go test -race -count=1 -timeout 180s ./internal/common/ ./internal/model/ ./internal/cloud/",
+    "last_local_result": "pass (Linux container, clean clone of 54db597)",
+    "lint": "golangci-lint v2.11.4: 0 issues (Linux container, clean clone of 54db597)",
+    "short_suite": "go test -short ./...: 16 packages ok (Linux container, clean clone of 8b1545b)",
+    "govulncheck": "No vulnerabilities found. (go1.26.12, 2026-12-25)",
+    "remote_ci": "not run, branch not pushed"
   },
-  "security_arm": {
-    "modules_cleared": [
-      "go-git@v5.19.2",
-      "x/crypto@v0.57.0",
-      "moby/go-archive@v0.3.0"
+  "cloud": {
+    "providers": [
+      "gcp",
+      "runpod"
     ],
-    "open_arm": "stdlib go1.26.9 + golang.org/x/net@v0.60.0"
+    "live_verified": "2026-12-25: end-to-end run and teardown on both; provider-side removal after client kill on both",
+    "not_verified": [
+      "install from a published release (none exists)",
+      "real spot reclaim",
+      "Runpod GPU pod"
+    ],
+    "machines_left_running": 0
   },
   "skills_router": "C:/Users/oimir/.cursor/skills/skill-library-map/SKILL.md",
   "backlog": "backlog.md",

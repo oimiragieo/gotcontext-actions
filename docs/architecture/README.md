@@ -6,6 +6,7 @@ gotcontext-actions is a modular monolith derived from [nektos/act](https://githu
 
 ```
 cmd mains → internal/cli → internal/runner → adapters (container, artifacts, oidc)
+                internal/cli → internal/cloud (ephemeral machines; runs the same binary remotely)
 internal/expr is the expression language used by runner
 adapters and runner use domain packages (model, common)
 ```

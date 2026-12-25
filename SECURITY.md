@@ -27,6 +27,11 @@ credentials. Only run workflows and actions that you trust. Self-hosted mode
 (`-P <label>=-self-hosted`) runs steps directly on the host, without a container
 boundary.
 
+`--cloud` uploads the repository and the secrets you pass to a machine in
+your own cloud account and deletes that machine afterwards. On Runpod, steps
+run as root in the pod and can read every uploaded secret. See
+[docs/cloud.md](docs/cloud.md).
+
 ## Verifying downloads
 
 New release archives and their `checksums.txt` carry signed build provenance.

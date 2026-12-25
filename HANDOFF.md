@@ -1,69 +1,80 @@
 # Agent handoff — gotcontext-actions
 
-Written **2026-10-09** at session closeout. If `git log -1` ≠ the SHA below after pull, re-verify before trusting version pins.
+Written **2026-12-25**. If `git log -1` differs from the commits below, re-verify before trusting anything here.
 
 ## Objective
 
-Local GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext-actions`). No new product features in this handoff — security/deps/CI hygiene only until backlog P0 clears.
+GitHub Actions runner derived from nektos/act (`github.com/oimiragieo/gotcontext-actions`) that runs workflows on the local machine, or on a cloud machine that is created for one run and deleted after it.
 
 ## Repository and branch
 
 - Path: `C:\dev\projects\gotcontext-actions`
 - Remote: `https://github.com/oimiragieo/gotcontext-actions.git`
-- Branch: `main` (keep ahead=0 with origin)
+- Branch: `feat/cloud-ephemeral-runners`, **local only, not pushed**. `main` is unchanged at `f13736c`.
 
-## Relevant commit
+## Commits on the branch
 
-Closeout documents were written against tip **`284a2db`** (`docs: fix What to do next Dependabot links (#17)`). After this closeout commit lands, use the new HEAD SHA from `git log -1`.
-
-## Completed (verified)
-
-| Claim | How verified |
+| Commit | What |
 | --- | --- |
-| Race CI `CGO_ENABLED=1` on race step | `checks.yml`; PR #10 race step success run `37774733432` |
-| `go-git/v5 v5.19.2` | `go.mod`; PR #11 |
-| `x/crypto v0.57.0`, `go 1.26.8` | `go.mod`; PR #13 |
-| `moby/go-archive v0.3.0` + `compression.None` | `go.mod` + `docker_build.go`; PR #15 |
-| `.go-arch-lint.yml` gone; depguard primary | file absent; architecture README |
-| Short race gate green locally | `CGO_ENABLED=1 go test -race … common/model` → ok (closeout) |
-| Session branches harvested | local deleted; remotes pruned |
+| `e4f978e` | Merge upstream nektos/act `9ae6f10` (80 commits, security fixes), Go 1.26.12, upstream-only automation removed |
+| `13af385` | `--cloud gcp\|runpod`, git executable bit kept on upload, version-notice request removed |
+| `8b1545b` | Cloud hardening from the commit security review, remaining lint findings cleared |
+| `54db597` | A missing `gcloud` CLI is reported before anything is recorded for teardown |
+| docs commit | This file, backlog, README, `docs/cloud.md`, CLAUDE.md |
 
-## Commands run and results (closeout)
+## What was verified, and how
 
-```
-CGO_ENABLED=1 go test -race -count=1 -timeout 90s ./internal/common/ ./internal/model/
-→ ok common; ok model; RACE_EXIT=0
+| Claim | How |
+| --- | --- |
+| `--cloud gcp` runs a workflow end to end | Live, twice. Spot `e2-standard-4` in `us-central1-a`: service container (redis answered `+PONG`), masked secret, `upload-artifact` then `download-artifact` in a second job, artifact copied back. About 1 min 40 s wall time, of which about 37 s until the VM accepted SSH. |
+| `--cloud runpod` runs a workflow end to end | Live, twice. `cpu3g-4` pod: `actions/checkout`, `actions/setup-node`, masked secret, artifact copied back. About 1 min 45 s, 35 s until ready. |
+| The machine is deleted after the run | After each run `gcloud compute instances list` showed no `gca-*` VM and `GET /v2/pods` returned an empty list. |
+| The provider removes the machine when the client dies | Both clients killed with `Stop-Process -Force` while the job ran, limit 3 minutes. The GCP VM went `STOPPING` and disappeared and the pod disappeared, both about 3 minutes after creation, with no client alive. |
+| `--container-daemon-socket=-` reaches the machine | Remote log line: `daemon socket '-'`. |
+| The Runpod API key is not visible to the workflow | A step printed the names in `/proc/1/environ`: only `PATH`. |
+| A GCP VM has no service account | Metadata server returned an empty account list in the probe. |
+| Lint | `golangci-lint` v2.11.4 in a Linux container on a clean clone of `54db597`: `0 issues.` |
+| Merge gate | `CGO_ENABLED=1 go test -race -count=1 -timeout 180s ./internal/common/ ./internal/model/ ./internal/cloud/` in a Linux container on `54db597`: all three `ok`. |
+| Vulnerabilities | `govulncheck ./...` on go1.26.12 at `54db597`: `No vulnerabilities found.` |
+| Refusals cost nothing | No release to install, no `gcloud`, a Docker job on Runpod and `--watch` each failed with a clear error and no machine was created. |
+| Short suite | `go test -short ./...` in a Linux container on `8b1545b`: all 16 packages `ok`. Not repeated for `54db597`, which only adds a check in `internal/cloud/gcp.go`. |
 
-go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-→ affected by 10 stdlib vulns; Fixed in go1.26.9 (+ x/net v0.60.0)
-→ VULN_EXIT=1  ← do not claim clean
-```
+## Not verified
 
-## Unresolved problems (do not “fix” as product bugs)
+- **Remote CI.** Nothing was pushed, so GitHub-hosted runners have not run this branch.
+- **Install from a release.** On Windows and macOS the cloud machine installs the release that matches the client's version. No release exists, so that path has never run. All live runs used `--cloud-runner` with a cross-compiled binary from a Windows client.
+- **A Linux client uploading itself.** Covered by unit tests through the same code path as `--cloud-runner`, not run live.
+- **A real spot reclaim.** Simulated only, by dropping the connection in a unit test.
+- **GPU pods on Runpod.** The request body is unit tested; no GPU pod was created.
+- **Full `go test ./...`** with Docker and live clones.
 
-1. **govulncheck red for stdlib** — needs Go **1.26.9** + **x/net v0.60.0** (backlog B1/B2).
-2. **lint / snapshot** remote jobs still fail on known debt (B3/B4).
-3. Windows socket path slash test flake (B11).
-4. Live git clone test can timeout under 120s (B12).
-5. Open Dependabot: **#18** (gomod mega), **#5** (Actions mega), **#7** (otel) — never merge #18 with single security bumps.
+## Known limits
+
+See backlog C1–C7. The ones a user meets first: no release to install from (C1), no retry after a spot reclaim (C3), every cloud run starts with cold caches (C5).
+
+## Cloud accounts used
+
+- GCP project `omega-fusion` (the gcloud default). Probe and test VMs only, all deleted. The three `mym-ci*` VMs in that project belong to another job and were not touched.
+- Runpod account from `~/.runpod/config.toml`. Three CPU pods, all terminated.
+- Cost: a few cents in total.
 
 ## Decisions and constraints
 
-- Merge gate = short race + documented govulncheck; **not** full `go test ./...`.
-- Prefer tip `go get` over rebasing stale Dependabot after layout moves.
-- Architecture fitness = golangci **depguard** only.
-- Skill routing: load `skill-library-map` first — do not dump skill lists into CLAUDE.md.
-- No force-push; do not touch other agents’ in-flight worktrees.
+- GCP goes through the `gcloud` CLI and Runpod through its REST API, so no cloud SDK was added to `go.mod`. `golang.org/x/crypto` moved from indirect to direct for SSH.
+- SSH keys made per run are ECDSA P-384; the key exchange uses the ML-KEM hybrid when the server offers it.
+- One machine per workflow run, not per job.
+- Merge gate stays short: race tests for `common`, `model`, `cloud`. Not full `go test ./...`.
+- No force-push; do not touch other agents' worktrees.
 
 ## Next steps (ordered)
 
-1. Read `backlog.md` + `README.md` “What a new session should trust”.
-2. Land **B1** (`go get go@1.26.9`) then **B2** (`golang.org/x/net@v0.60.0`), tidy, race, govulncheck → expect 0 affecting (or document leftovers).
-3. Optionally #7 otel alone; leave #18/#5 until later.
-4. Lint debt (B3) only if branch protection blocks merges.
-5. Product gaps B8–B10 only after explicit spec (feature-batch + wayfinder).
+1. Owner: push the branch and open a PR, then read remote CI (backlog C2).
+2. Owner: cut a release so `--cloud` works without `--cloud-runner` off Linux (C1), then run one cloud job from Windows without the flag.
+3. Close Dependabot #21/#22 as stale once the branch lands; take #19/#20 one at a time.
+4. C3 spot retry and C5 persistent caches are the next product steps.
 
 ## Hard rules
 
 - Credit nektos/act; no fake 100% GHA parity (`PARITY.md`).
-- Do not invent skills; compose via skill-library-map / compose-build-pipeline.
+- Never leave a cloud machine running after a test. Check both providers before ending a session.
+- Compose skills via skill-library-map; do not paste skill lists into CLAUDE.md.

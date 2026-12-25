@@ -1,0 +1,117 @@
+# Run workflows on a cloud machine
+
+`--cloud` runs a workflow on a machine that exists only for that run. The
+machine is created, the repository is uploaded, the workflow runs, the
+artifacts come back, and the machine is deleted.
+
+```sh
+gotcontext-actions push --cloud gcp
+gotcontext-actions push --cloud runpod
+```
+
+Everything else on the command line works as it does locally: the event
+name, `-j`, `-W`, `--matrix`, `-s`, `--env`, `-P` and so on. A flag that
+cannot work on a remote machine, such as `--watch`, is refused before
+anything is created.
+
+## Choosing a provider
+
+| | `--cloud gcp` | `--cloud runpod` |
+| --- | --- | --- |
+| Machine | Compute Engine spot VM | Runpod pod (a container) |
+| Docker | Yes: job containers, services, `docker://` steps | No: jobs run directly in the pod |
+| Default size | `e2-standard-4`, 50 GB disk | `cpu3g-4`, 40 GB disk |
+| GPUs | Not supported yet | `--cloud-machine "NVIDIA GeForce RTX 4090"` |
+| Needs | The `gcloud` CLI, signed in, with a default project | `RUNPOD_API_KEY`, or a key saved by `runpodctl config` |
+| Can be reclaimed mid-run | Yes, it is a spot VM | No |
+
+Use `gcp` when a workflow needs Docker. Use `runpod` for a fast start or a
+GPU. A workflow with `container:`, `services:` or `docker://` steps is
+refused on `runpod` before a pod is created.
+
+On Runpod every `runs-on` label runs in the pod's own image, which defaults
+to `catthehacker/ubuntu:act-latest`. Change it with `--cloud-pod-image`; the
+image needs `bash`, `timeout` and `/usr/sbin/sshd`.
+
+## Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--cloud gcp\|runpod` | Run on a new cloud machine |
+| `--cloud-machine` | Machine type. Runpod: `<cpu flavor>-<vCPUs>` or a GPU ID |
+| `--cloud-zone` | Zone (gcp) or data center ID (runpod). Repeat to allow several. On gcp the next zone is tried when one has no spot capacity |
+| `--cloud-project` | Google Cloud project, when it is not the gcloud default |
+| `--cloud-pod-image` | Image for the Runpod pod |
+| `--cloud-disk` | Disk size in GB |
+| `--cloud-max-duration` | Hard limit for the machine's lifetime. Default `1h` |
+| `--cloud-runner` | linux/amd64 build of this program to upload |
+
+On linux/amd64 the running program uploads itself. On other systems the
+machine installs the release with the same version, so a build without a
+published release needs `--cloud-runner`:
+
+```sh
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o runner-linux ./cmd/gotcontext-actions
+gotcontext-actions push --cloud gcp --cloud-runner runner-linux
+```
+
+## How the machine is removed
+
+Three separate mechanisms remove the machine, so a failure of one does not
+leave it billing.
+
+1. **After the run.** The machine is deleted when the workflow succeeds,
+   fails, is cancelled with Ctrl+C, or when creating the machine fails half
+   way. Deletion is retried, and the command waits until the provider
+   confirms it.
+2. **When this computer disappears.** The provider removes the machine after
+   `--cloud-max-duration`, without any call from this program. On gcp this
+   is the VM's maximum run duration with termination action `DELETE`. On
+   Runpod the pod's main process ends after the duration and the pod is set
+   to terminate when it exits.
+3. **A second limit on Runpod.** The pod also has a stop time ten minutes
+   after the duration.
+
+If deletion fails, the command exits with an error that names the machine
+and says `MAY STILL BE BILLING`. Machines are named `gca-<random>`; gcp VMs
+carry the label `gotcontext-actions=ephemeral`:
+
+```sh
+gcloud compute instances list --filter="labels.gotcontext-actions=ephemeral"
+```
+
+Nothing persistent is created: no disks that outlive the VM, no volumes, no
+firewall rules, no service accounts.
+
+## Security
+
+- The connection is SSH with keys made for the run. The machine's host key
+  is fixed before it boots, and nothing is uploaded until the machine proves
+  it holds that key.
+- Secrets, variables and inputs travel in files over that connection, not on
+  a command line, and are readable by root only.
+- A gcp VM has no service account, so workflow code cannot reach your
+  project through the metadata server.
+- On Runpod the pod's API key is removed from the environment the workflow
+  runs in.
+- Only the current run's artifact directory is copied back, and file names
+  in it cannot escape the local artifact directory.
+
+Two things to know:
+
+- **Runpod runs steps as root in the pod, without a container around each
+  job.** A step can read everything that was uploaded, including secrets the
+  workflow did not pass to it. Pass only the secrets the workflow needs. On
+  gcp, add `--container-daemon-socket=-` to keep the Docker socket out of
+  job containers.
+- **gcp needs inbound SSH.** The VM uses the `default` network and its
+  public address, so a firewall rule must allow TCP port 22 to it.
+
+## Limits
+
+- A reclaimed spot VM ends the run with an error. Nothing is retried.
+- One machine runs the whole workflow. Jobs are not spread over machines.
+- The repository is uploaded as files, the same set a local run copies into
+  the job container. With `--no-skip-checkout`, `actions/checkout` fetches
+  from the remote instead.
+- Caches do not survive the machine, so every run starts cold.

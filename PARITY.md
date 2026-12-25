@@ -23,6 +23,7 @@ Official upstream gap list (also see https://nektosact.com/not_supported.html):
 | `--env-secret-file name=path` | Optional deployment-environment secrets |
 | `--env-var-file name=path` | Optional deployment-environment vars |
 | `--step-summary-file path` | Write aggregated step summaries to a host file |
+| `--cloud gcp\|runpod` | Runs the workflow on a machine created for the run and deleted after it ([docs/cloud.md](docs/cloud.md)) |
 | Concurrency scalar YAML | `concurrency: group-name` and `queue` field parsed |
 
 ## Cannot fully clone (GitHub cloud-only)
