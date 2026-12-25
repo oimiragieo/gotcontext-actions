@@ -162,8 +162,17 @@ func gcpAddress(out []byte) (string, error) {
 }
 
 func (g *GCPProvider) Delete(ctx context.Context, name string) error {
+	zones := g.zones
+	if len(zones) == 0 {
+		// A machine of an earlier process: ask where it is.
+		out, err := g.command(ctx, "compute", "instances", "list", "--filter=name="+name, "--format=value(zone.basename())")
+		if err != nil {
+			return err
+		}
+		zones = strings.Fields(string(out))
+	}
 	var errs []error
-	for _, zone := range g.zones {
+	for _, zone := range zones {
 		_, err := g.command(ctx, "compute", "instances", "delete", name, "--zone="+zone)
 		if err != nil && !strings.Contains(err.Error(), "was not found") {
 			errs = append(errs, fmt.Errorf("zone %s: %w", zone, err))

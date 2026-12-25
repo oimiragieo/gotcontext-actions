@@ -13,7 +13,7 @@ Report it privately through
 [GitHub private vulnerability reporting](https://github.com/oimiragieo/gotcontext-actions/security/advisories/new).
 Include:
 
-- the act version (`gotcontext-actions --version`) and your operating system
+- the version (`gotcontext-actions --version`) and your operating system
 - the workflow, action, or command line that shows the problem
 - what an attacker controls and what they gain
 

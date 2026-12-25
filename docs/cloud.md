@@ -83,9 +83,10 @@ For `--cloud gcp`, the `ci` user needs the `gcloud` CLI signed in with a
 default project. Use one unit per repository and per cloud.
 
 - If the service is killed without time to clean up, for example by a power
-  loss, its machines are not deleted on restart. The provider removes each
-  one after `--cloud-max-duration`, so keep that limit close to your longest
-  job.
+  loss, it deletes the machines it left behind when it starts again. It
+  keeps their names in a file under the cache directory for that. If it
+  never starts again, the provider removes each machine after
+  `--cloud-max-duration`.
 - Stopping the service while a job runs deletes the job's machine. GitHub
   shows that job as in progress until it notices the runner is gone, or
   until the job's `timeout-minutes`.
@@ -144,6 +145,7 @@ image needs `bash`, `timeout` and `/usr/sbin/sshd`.
 | `--cloud-runner` | linux/amd64 build of this program to upload |
 | `--cloud-github owner/repo` | Serve the jobs GitHub queues for a repository, see above |
 | `--cloud-max-machines` | With `--cloud-github`, the most machines at once. Default `4` |
+| `--cloud-retries` | Start the workflow again on a new machine this many times when the machine is lost. Default `0` |
 
 On linux/amd64 the running program uploads itself. On other systems the
 machine installs the release with the same version, so a build without a
@@ -237,7 +239,11 @@ Two things to know:
 
 ## Limits
 
-- A reclaimed spot VM ends the run with an error. Nothing is retried.
+- A reclaimed spot VM ends the run with an error. With `--cloud-retries`
+  the workflow starts again from the beginning on a new machine, so steps
+  that already ran, such as a deployment, run a second time. With
+  `--cloud-github` a job on a reclaimed VM fails on GitHub; re-run it there.
+- Artifacts of more than 20 GB in one run are refused.
 - One machine runs the whole workflow. Jobs are not spread over machines.
 - The repository is uploaded as files, the same set a local run copies into
   the job container. With `--no-skip-checkout`, `actions/checkout` fetches

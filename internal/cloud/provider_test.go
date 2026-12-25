@@ -59,6 +59,21 @@ func TestGCPCreateFallsBackToTheNextZone(t *testing.T) {
 	assert.Len(t, calls, 2, "every zone where a create was attempted is cleaned up")
 }
 
+func TestGCPDeleteFindsAMachineOfAnEarlierProcess(t *testing.T) {
+	var calls [][]string
+	g := &GCPProvider{gcloud: func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		if args[2] == "list" {
+			return []byte("us-central1-b\n"), nil
+		}
+		return nil, nil
+	}}
+	require.NoError(t, g.Delete(context.Background(), "gca-old"))
+	require.Len(t, calls, 2)
+	assert.Contains(t, calls[0], "--filter=name=gca-old")
+	assert.Contains(t, calls[1], "--zone=us-central1-b")
+}
+
 func TestGCPCreateStopsOnOtherErrors(t *testing.T) {
 	calls := 0
 	g := &GCPProvider{gcloud: func(context.Context, ...string) ([]byte, error) {

@@ -31,6 +31,7 @@ type cloudInput struct {
 	podImage    string
 	diskGB      int
 	maxDuration time.Duration
+	retries     int
 	runner      string
 	github      string
 	maxMachines int
@@ -45,6 +46,7 @@ func (c *cloudInput) addFlags(flags *pflag.FlagSet) {
 	flags.IntVar(&c.diskGB, "cloud-disk", 0, "Disk size in GB. 0 uses the provider default")
 	flags.DurationVar(&c.maxDuration, "cloud-max-duration", time.Hour, "The provider deletes the machine after this time, even if this computer is offline")
 	flags.StringVar(&c.github, "cloud-github", "", "Serve a GitHub repository (owner/name): start a machine with GitHub's own runner for each queued job that has runs-on: [self-hosted, gotcontext-actions, <cloud>]")
+	flags.IntVar(&c.retries, "cloud-retries", 0, "Start the workflow again on a new machine this many times when the machine is lost, for example a reclaimed spot VM. Steps that already ran, such as a deployment, run again")
 	flags.IntVar(&c.maxMachines, "cloud-max-machines", 4, "With --cloud-github, the most machines that run at the same time")
 	flags.StringVar(&c.runner, "cloud-runner", "", "linux/amd64 build of this program to upload. Defaults to this program on linux/amd64, otherwise to the release of the same version")
 }
@@ -103,6 +105,7 @@ var cloudFlags = map[string]cloudFlag{
 	"cloud-max-duration":      cloudHandled,
 	"cloud-runner":            cloudHandled,
 	"cloud-github":            cloudHandled,
+	"cloud-retries":           cloudHandled,
 	"cloud-max-machines":      cloudHandled,
 	"directory":               cloudHandled,
 	"workflows":               cloudHandled,
@@ -200,6 +203,7 @@ func serveGitHub(ctx context.Context, cmd *cobra.Command, input *Input) error {
 		},
 		Machine:     cloud.Machine{Type: c.machine, Zones: c.zones, DiskGB: c.diskGB, MaxDuration: c.maxDuration},
 		MaxMachines: c.maxMachines,
+		StateFile:   filepath.Join(CacheHomeDir, "gotcontext-actions", "cloud", strings.ReplaceAll(c.github, "/", "_")+"."+c.provider),
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 	}).Serve(ctx)
@@ -373,6 +377,7 @@ func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options
 		},
 		Workdir:     workdir,
 		NoGitIgnore: !input.useGitIgnore,
+		Retries:     input.cloud.retries,
 		Files:       files,
 		Version:     cmd.Version,
 		Args:        args,

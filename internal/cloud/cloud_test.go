@@ -29,6 +29,7 @@ type fakeProvider struct {
 	createErr error
 	deleteErr error
 	wrongKey  bool
+	retries   int
 
 	mu      sync.Mutex
 	created []string
@@ -167,6 +168,7 @@ func runOnFake(ctx context.Context, t *testing.T, p *fakeProvider, runner string
 		RunnerPath:  runnerPath,
 		Args:        []string{"push", "--input=it's $HOME"},
 		ArtifactDir: artifacts,
+		Retries:     p.retries,
 		RunID:       "1",
 		Stdout:      &out,
 		Stderr:      &out,
@@ -232,6 +234,30 @@ func TestRunDeletesMachineAfterFailure(t *testing.T) {
 		require.ErrorContains(t, err, "lost the cloud machine")
 		assert.Equal(t, p.created, p.deleted)
 	})
+}
+
+func TestRunRetriesAfterALostMachine(t *testing.T) {
+	p := &fakeProvider{retries: 1}
+	time.AfterFunc(time.Second, p.dropConnections)
+	out, _, err := runOnFake(context.Background(), t, p, `[ -e second ] && { echo second-try; exit 0; }; touch second; exec sleep 20`)
+	require.NoError(t, err)
+	assert.Contains(t, out, "second-try")
+	assert.Len(t, p.created, 2)
+	assert.Equal(t, p.created, p.deleted)
+}
+
+func TestExtractRefusesLargeArtifacts(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	require.NoError(t, writeFile(tw, "big", 0o600, 4096, bytes.NewReader(make([]byte, 4096))))
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	old := maxArtifactBytes
+	maxArtifactBytes = 1024
+	defer func() { maxArtifactBytes = old }()
+	_, err := extract(&buf, t.TempDir())
+	require.ErrorContains(t, err, "larger than")
 }
 
 func TestRunReportsFailedDelete(t *testing.T) {

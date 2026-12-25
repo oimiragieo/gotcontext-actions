@@ -244,6 +244,9 @@ func (r *remote) run(ctx context.Context, args []string) error {
 // fetchArtifacts copies only this run's directory, so workflow code cannot
 // replace the artifacts of other runs in dst's parent.
 func (r *remote) fetchArtifacts(ctx context.Context, runID, dst string) (int, error) {
+	// Cancelling closes the connection, so a refused archive is not read to its end.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
@@ -252,8 +255,27 @@ func (r *remote) fetchArtifacts(ctx context.Context, runID, dst string) (int, er
 		done <- err
 	}()
 	n, err := extract(pr, dst)
+	if err != nil {
+		cancel()
+	}
 	pr.CloseWithError(errors.New("extraction stopped"))
 	return n, errors.Join(err, <-done)
+}
+
+// maxArtifactBytes limits what is unpacked, because workflow code controls the archive.
+var maxArtifactBytes int64 = 20 << 30
+
+type cappedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if c.left -= int64(n); c.left < 0 {
+		return n, fmt.Errorf("the artifacts are larger than %d bytes", maxArtifactBytes)
+	}
+	return n, err
 }
 
 // extract writes regular files only. CopyCollector refuses paths outside dst,
@@ -264,7 +286,7 @@ func extract(r io.Reader, dst string) (int, error) {
 		return 0, err
 	}
 	out := &filecollector.CopyCollector{DstDir: dst}
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(&cappedReader{r: gz, left: maxArtifactBytes})
 	n := 0
 	for {
 		header, err := tr.Next()

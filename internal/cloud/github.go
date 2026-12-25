@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -82,11 +84,15 @@ type GitHubRunner struct {
 	NewProvider func() Provider // called once per machine
 	Machine     Machine
 	MaxMachines int
-	Stdout      io.Writer
-	Stderr      io.Writer
+	// StateFile lists the machines that exist, one name per line, so that a
+	// restart after a hard kill can delete them. Empty to keep no list.
+	StateFile string
+	Stdout    io.Writer
+	Stderr    io.Writer
 
-	url    string // overridden in tests
-	script string // overridden in tests
+	stateMu sync.Mutex
+	url     string // overridden in tests
+	script  string // overridden in tests
 }
 
 type githubJob struct {
@@ -121,6 +127,14 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 		return fmt.Errorf("the maximum number of machines must be at least 1, got %d", g.MaxMachines)
 	}
 	logger := common.Logger(ctx)
+	for _, name := range g.tracked() {
+		logger.Warnf("Deleting cloud machine %s, which an earlier run of this command left behind", name)
+		if err := g.NewProvider().Delete(ctx, name); err != nil {
+			logger.Errorf("Could not delete cloud machine %s, it may still be billing: %v", name, err)
+			continue
+		}
+		g.track(name, false)
+	}
 	logger.Infof("\u2601  Waiting for jobs of %s with runs-on: [%s]", g.Repo, strings.Join([]string{"self-hosted", Label, g.Kind}, ", "))
 
 	var (
@@ -209,14 +223,23 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 		watcher.Wait()
 	}()
 
+	var machine string
 	err = Run(runCtx, Options{
 		Provider: g.NewProvider(),
 		Machine:  g.Machine,
 		Files:    map[string][]byte{"jitconfig": []byte(jit.Config)},
 		Script:   script,
-		Stdout:   g.Stdout,
-		Stderr:   g.Stderr,
+		Started: func(name string) {
+			machine = name
+			g.track(name, true)
+		},
+		Stdout: g.Stdout,
+		Stderr: g.Stderr,
 	})
+	// A machine that could not be deleted stays listed for the next start.
+	if machine != "" && !errors.Is(err, errStillBilling) {
+		g.track(machine, false)
+	}
 	if ctx.Err() == nil && runCtx.Err() != nil && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		// Stopped by stopWhenIdle. Only a failed teardown is still an error.
 		if errors.Is(err, errStillBilling) {
@@ -225,6 +248,31 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 		return nil
 	}
 	return err
+}
+
+func (g *GitHubRunner) tracked() []string {
+	if g.StateFile == "" {
+		return nil
+	}
+	data, _ := os.ReadFile(g.StateFile)
+	return strings.Fields(string(data))
+}
+
+// track adds a machine to the state file or removes it. A failure to write
+// only costs the cleanup after a hard kill, so it is logged by the caller's
+// next start at most.
+func (g *GitHubRunner) track(name string, exists bool) {
+	if g.StateFile == "" {
+		return
+	}
+	g.stateMu.Lock()
+	defer g.stateMu.Unlock()
+	names := slices.DeleteFunc(g.tracked(), func(n string) bool { return n == name })
+	if exists {
+		names = append(names, name)
+	}
+	_ = os.MkdirAll(filepath.Dir(g.StateFile), 0o700)
+	_ = os.WriteFile(g.StateFile, []byte(strings.Join(names, "\n")), 0o600)
 }
 
 // stopWhenIdle stops the machine when its job is over without this runner

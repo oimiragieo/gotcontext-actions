@@ -74,12 +74,28 @@ type Options struct {
 	Script      string            // shell script to run instead; then only Files are uploaded
 	ArtifactDir string            // where to put the run's artifacts from the machine, empty to skip
 	RunID       string            // GITHUB_RUN_ID, the directory the artifact server stores this run in
+	Retries     int               // new machines to try after one was lost; the workflow starts from the beginning
+	Started     func(name string) // called with the machine's name before it is created
 	Stdout      io.Writer
 	Stderr      io.Writer
 }
 
-// Run creates a machine, runs the workflow on it and deletes it.
-func Run(ctx context.Context, o Options) (err error) {
+// ErrMachineLost reports that the machine stopped answering during the run.
+var ErrMachineLost = errors.New("lost the cloud machine, a spot machine may have been reclaimed")
+
+// Run creates a machine, runs the workflow on it and deletes it. A run whose
+// machine was lost starts again on a new machine, up to o.Retries times.
+func Run(ctx context.Context, o Options) error {
+	for attempt := 0; ; attempt++ {
+		err := runOnce(ctx, o)
+		if !errors.Is(err, ErrMachineLost) || errors.Is(err, errStillBilling) || attempt >= o.Retries || ctx.Err() != nil {
+			return err
+		}
+		common.Logger(ctx).Warnf("%v. Starting again on a new machine, retry %d of %d", err, attempt+1, o.Retries)
+	}
+}
+
+func runOnce(ctx context.Context, o Options) (err error) {
 	if o.Machine.MaxDuration < time.Minute {
 		return fmt.Errorf("the maximum cloud duration must be at least 1m, got %s", o.Machine.MaxDuration)
 	}
@@ -104,6 +120,10 @@ func Run(ctx context.Context, o Options) (err error) {
 	m.Name = "gca-" + hex.EncodeToString(suffix)
 	m.HostKey = hostPEM
 	m.LoginKey = string(ssh.MarshalAuthorizedKey(loginKey.PublicKey()))
+
+	if o.Started != nil {
+		o.Started(m.Name)
+	}
 
 	deadline := time.Now().Add(m.MaxDuration)
 	runCtx, cancel := context.WithDeadline(ctx, deadline)
@@ -136,7 +156,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	}
 	var exit *ssh.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {
-		return explain(ctx, runCtx, fmt.Errorf("lost the cloud machine, a spot machine may have been reclaimed: %w", runErr))
+		return explain(ctx, runCtx, fmt.Errorf("%w: %w", ErrMachineLost, runErr))
 	}
 	if exit != nil {
 		runErr = fmt.Errorf("the workflow failed on the cloud machine (exit status %d)", exit.ExitStatus())

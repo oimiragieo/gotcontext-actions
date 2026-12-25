@@ -60,7 +60,7 @@ func Execute(ctx context.Context, version string) {
 
 func createRootCommand(ctx context.Context, input *Input, version string) *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:              "act [event name to run] [flags]\n\nIf no event name passed, will default to \"on: push\"\nIf actions handles only one event it will be used as default instead of \"on: push\"",
+		Use:              "gotcontext-actions [event name to run] [flags]\n\nIf no event name passed, will default to \"on: push\"\nIf actions handles only one event it will be used as default instead of \"on: push\"",
 		Short:            "Run GitHub actions locally by specifying the event name (e.g. `push`) or an action name directly.",
 		Args:             cobra.MaximumNArgs(1),
 		RunE:             newRunCommand(ctx, input),
@@ -176,7 +176,7 @@ func bugReport(ctx context.Context, version string) error {
 		return fmt.Sprintf("%-24s%s\n", key, val)
 	}
 
-	report := sprintf("act version:", version)
+	report := sprintf("gotcontext-actions version:", version)
 	report += sprintf("GOOS:", runtime.GOOS)
 	report += sprintf("GOARCH:", runtime.GOARCH)
 	report += sprintf("NumCPU:", fmt.Sprint(runtime.NumCPU()))

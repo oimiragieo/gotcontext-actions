@@ -93,12 +93,21 @@ func (f fakeGitHub) serve(t *testing.T) (p *fakeProvider, registrations int) {
 	defer server.Close()
 
 	p = &fakeProvider{t: t, root: filepath.Join(t.TempDir(), "root")}
+	state := filepath.Join(t.TempDir(), "state", "machines")
+	require.NoError(t, os.MkdirAll(filepath.Dir(state), 0o700))
+	require.NoError(t, os.WriteFile(state, []byte("gca-left-behind"), 0o600))
+	defer func() {
+		assert.Equal(t, "gca-left-behind", p.deleted[0], "a machine left by a hard kill is deleted at the start")
+		left, err := os.ReadFile(state)
+		assert.NoError(t, err)
+		assert.Empty(t, string(left), "no machine stays listed after a clean stop")
+	}()
 	g := &GitHubRunner{
 		Repo: "o/r", Token: "token", Kind: GCP, MaxMachines: 1,
 		NewProvider: func() Provider { return p },
 		Machine:     Machine{MaxDuration: time.Minute},
 		Stdout:      io.Discard, Stderr: io.Discard,
-		url: server.URL, script: f.script,
+		url: server.URL, script: f.script, StateFile: state,
 	}
 	require.NoError(t, g.Serve(ctx))
 	mu.Lock()
@@ -114,7 +123,7 @@ func TestGitHubRunnerRunsAQueuedJob(t *testing.T) {
 	assert.Equal(t, "jit-secret", string(config))
 	assert.Equal(t, 1, registrations, "jobs for GitHub's own runners and from forks get no machine")
 	assert.Len(t, p.created, 1)
-	assert.Equal(t, p.created, p.deleted)
+	assert.Equal(t, p.created, p.deleted[1:])
 }
 
 func TestGitHubRunnerStopsAnIdleMachine(t *testing.T) {
@@ -122,11 +131,11 @@ func TestGitHubRunnerStopsAnIdleMachine(t *testing.T) {
 	p, _ := fakeGitHub{script: "exec sleep 60", jobOver: true}.serve(t)
 	assert.Less(t, time.Since(start), 30*time.Second, "a machine whose job was cancelled must not wait for its limit")
 	assert.Len(t, p.created, 1)
-	assert.Equal(t, p.created, p.deleted)
+	assert.Equal(t, p.created, p.deleted[1:])
 }
 
 func TestGitHubRunnerLimitsMachinesPerJob(t *testing.T) {
 	p, registrations := fakeGitHub{script: "true", staysQueue: true, stopAfter: 3 * time.Second}.serve(t)
 	assert.Equal(t, githubAttempts, registrations, "a job that stays queued must not start machines without end")
-	assert.Equal(t, p.created, p.deleted)
+	assert.Equal(t, p.created, p.deleted[1:])
 }
