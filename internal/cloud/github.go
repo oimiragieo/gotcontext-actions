@@ -28,18 +28,27 @@ var githubPollDelay = 15 * time.Second
 
 // githubHook makes the runner refuse a job of a pull request from a fork,
 // before any step runs. GitHub picks the job for a runner by labels alone, so
-// this cannot be decided when the machine is started. It fails closed.
+// this cannot be decided when the machine is started. It fails closed: on any
+// doubt it kills the runner, which ends the machine's script and so the machine.
 const githubHook = `cat > job-started.sh <<'HOOK'
 #!/bin/bash
+set +e +o pipefail
 # Not the node*_alpine builds, which do not run here.
 node=$(ls -d "$(dirname "$0")"/externals/node[0-9][0-9]/bin/node | tail -n 1)
-exec "$node" -e '
+"$node" -e '
 const e = JSON.parse(require("fs").readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
 const head = e.pull_request && e.pull_request.head && e.pull_request.head.repo;
 if (e.pull_request && (!head || head.full_name.toLowerCase() !== process.env.GITHUB_REPOSITORY.toLowerCase())) {
   console.error("gotcontext-actions: pull requests from forks do not run on these machines");
   process.exit(1);
-}'
+}' && exit 0
+# A failed hook only fails its own step, and a step with "if: always()" would
+# still run. Stop the runner, so that nothing of the job runs.
+for p in /proc/[0-9]*; do
+  case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in *bin/Runner.*) kill -KILL "${p#/proc/}" ;; esac
+done
+sleep 60
+exit 1
 HOOK
 chmod +x job-started.sh
 export ACTIONS_RUNNER_HOOK_JOB_STARTED="$PWD/job-started.sh"

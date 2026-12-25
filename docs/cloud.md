@@ -46,7 +46,7 @@ jobs:
 - A job gets at most three machines. After that it stays queued until you
   cancel it or restart the command.
 - Pull requests from forks get no machine, and a runner that GitHub hands
-  such a job fails it before any step runs. `pull_request_target` runs are
+  such a job stops itself before any step runs. `pull_request_target` runs are
   refused the same way when the pull request comes from a fork.
 - A job that is cancelled before a runner takes it has its machine deleted
   within about 30 seconds. `--cloud-max-duration` still applies to every
