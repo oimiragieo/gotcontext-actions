@@ -71,6 +71,12 @@ func (g *GCPProvider) command(ctx context.Context, args ...string) ([]byte, erro
 }
 
 func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
+	// Checked before a zone is recorded, so a missing CLI is not reported as a machine that may be billing.
+	if g.gcloud == nil {
+		if _, err := exec.LookPath("gcloud"); err != nil {
+			return Endpoint{}, fmt.Errorf("--cloud gcp needs the gcloud CLI, see https://cloud.google.com/sdk/docs/install: %w", err)
+		}
+	}
 	dir, err := os.MkdirTemp("", "gotcontext-actions-")
 	if err != nil {
 		return Endpoint{}, err
