@@ -9,9 +9,21 @@ import (
 	"strings"
 
 	"github.com/docker/cli/cli/compose/loader"
+	"github.com/docker/cli/opts"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 )
+
+// restrictEnvOption rejects "-e NAME". Docker fills in the value from the host
+// environment while it parses the flag, so a check after parsing cannot see it.
+func restrictEnvOption(copts *containerOptions) {
+	copts.env = opts.NewListOpts(func(v string) (string, error) {
+		if name, _, ok := strings.Cut(v, "="); !ok || name == "" {
+			return "", fmt.Errorf("--env %q without a value is read from the host environment (%s)", v, UnsafeOptionsHint)
+		}
+		return v, nil
+	})
+}
 
 // checkRestrictedFileOptions rejects options that make act read files on the
 // host while the options are parsed.

@@ -173,6 +173,9 @@ func (c *cloudInput) newProvider(plan *model.Plan) (cloud.Provider, error) {
 	return nil, fmt.Errorf("unknown cloud %q, use %s or %s", c.provider, cloud.GCP, cloud.RunPod)
 }
 
+// dockerCommand matches docker used as a command, not as a word in other text.
+var dockerCommand = regexp.MustCompile(`(?m)(^|[;&|(]|\bsudo)\s*docker(-compose)?\s+(build|buildx|compose|run|push|pull|login|up)\b`)
+
 // needsDocker names the first job that cannot run without Docker. Actions
 // that use Docker internally are only known once they are downloaded, so
 // those still fail during the run.
@@ -187,8 +190,14 @@ func needsDocker(plan *model.Plan) string {
 				return fmt.Sprintf("job %q uses service containers", run.JobID)
 			}
 			for _, step := range job.Steps {
-				if step != nil && strings.HasPrefix(step.Uses, "docker://") {
+				if step == nil {
+					continue
+				}
+				if strings.HasPrefix(step.Uses, "docker://") || strings.HasPrefix(step.Uses, "docker/") {
 					return fmt.Sprintf("job %q uses %s", run.JobID, step.Uses)
+				}
+				if dockerCommand.MatchString(step.Run) {
+					return fmt.Sprintf("job %q runs a docker command", run.JobID)
 				}
 			}
 		}

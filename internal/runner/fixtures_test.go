@@ -62,8 +62,8 @@ func ensureCIFixtures() {
 	}{
 		{
 			tag:        hostEnvFixtureTag,
-			dockerfile: filepath.Join(root, "pkg/runner/testdata/docker-action-host-env/action/Dockerfile"),
-			context:    filepath.Join(root, "pkg/runner/testdata/docker-action-host-env/action"),
+			dockerfile: filepath.Join(root, "internal/runner/testdata/docker-action-host-env/action/Dockerfile"),
+			context:    filepath.Join(root, "internal/runner/testdata/docker-action-host-env/action"),
 		},
 		{
 			tag:        bookwormCurlTag,

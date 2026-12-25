@@ -41,7 +41,6 @@ var projectActrcFlags = map[string]projectFlagCheck{
 	"rebuild":                nil,
 	"reuse":                  nil,
 	"rm":                     nil,
-	"bind":                   nil,
 	"use-gitignore":          nil,
 	"container-architecture": nil,
 	"json":                   nil,

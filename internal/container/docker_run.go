@@ -363,6 +363,9 @@ func (cr *containerReference) mergeContainerConfigs(ctx context.Context, config 
 	// parse configuration from CLI container.options
 	flags := pflag.NewFlagSet("container_flags", pflag.ContinueOnError)
 	copts := addFlags(flags)
+	if input.RestrictOptions {
+		restrictEnvOption(copts)
+	}
 
 	optionsArgs, err := shellquote.Split(input.Options)
 	if err != nil {

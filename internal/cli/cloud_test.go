@@ -86,6 +86,8 @@ func TestCloudRunPodRefusesDockerJobs(t *testing.T) {
 		"container": "container: alpine\n    steps: [{run: true}]",
 		"services":  "services: {db: {image: postgres}}\n    steps: [{run: true}]",
 		"step":      "steps: [{uses: 'docker://alpine'}]",
+		"action":    "steps: [{uses: 'docker/build-push-action@v6'}]",
+		"command":   "steps: [{run: 'make deps && docker build -t x .'}]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "w.yml")
@@ -100,6 +102,10 @@ func TestCloudRunPodRefusesDockerJobs(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestDockerCommandIgnoresOtherText(t *testing.T) {
+	assert.False(t, dockerCommand.MatchString("echo docker build is not used here\ncat docs/docker.md"))
 }
 
 func TestCloudRunnerNeedsARelease(t *testing.T) {

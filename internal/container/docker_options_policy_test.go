@@ -51,6 +51,8 @@ func TestRestrictedContainerOptionsRejected(t *testing.T) {
 		"--mount type=volume,source=v,target=/v,volume-driver=local,volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/",
 		"--volumes-from other",
 		"--network host",
+		"-e HOME",
+		"--env PATH",
 		"--env-file " + envFile,
 		"--label-file " + envFile,
 		"--security-opt seccomp=unconfined",

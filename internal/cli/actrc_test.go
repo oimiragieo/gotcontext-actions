@@ -50,6 +50,7 @@ func TestProjectActrcKeepsOnlyAllowedFlags(t *testing.T) {
 --env=TOKEN=$GITHUB_TOKEN
 -W .github/workflows/ci.yml
 --reuse
+--bind
 `)
 	t.Setenv("GITHUB_TOKEN", "host-token")
 

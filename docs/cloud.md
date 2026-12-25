@@ -27,7 +27,10 @@ anything is created.
 
 Use `gcp` when a workflow needs Docker. Use `runpod` for a fast start or a
 GPU. A workflow with `container:`, `services:` or `docker://` steps is
-refused on `runpod` before a pod is created.
+refused on `runpod` before a pod is created. So is a step that uses a
+`docker/...` action or runs `docker build`, `docker compose`, `docker run`,
+`docker push`, `docker pull` or `docker login`. An action that uses Docker
+internally is only found during the run.
 
 On Runpod every `runs-on` label runs in the pod's own image, which defaults
 to `catthehacker/ubuntu:act-latest`. Change it with `--cloud-pod-image`; the
@@ -82,6 +85,35 @@ gcloud compute instances list --filter="labels.gotcontext-actions=ephemeral"
 
 Nothing persistent is created: no disks that outlive the VM, no volumes, no
 firewall rules, no service accounts.
+
+## Cost
+
+List prices read from the providers' own price APIs on 2026-12-25
+(`us-central1` for Google Cloud). Spot prices change; check before budgeting.
+
+| Machine | Price per hour | Notes |
+| --- | --- | --- |
+| gcp `e2-standard-2` spot (2 vCPU, 8 GB) | $0.040 | |
+| gcp `e2-standard-4` spot (4 vCPU, 16 GB), the default | $0.080 | |
+| gcp `c3-standard-4` spot (4 vCPU, 16 GB) | $0.065 | Cheapest per core, newer CPU |
+| gcp `n2-standard-4` spot (4 vCPU, 16 GB) | $0.117 | Costs more than E2 on spot |
+| gcp extras | $0.0025 external IP, about $0.007 for a 50 GB disk | Charged only while the VM exists |
+| runpod `cpu3c-2` (2 vCPU, 4 GB) | $0.06 | On demand |
+| runpod `cpu3g-4` (4 vCPU, 16 GB), the default | $0.16 | On demand |
+| runpod RTX A5000 (24 GB) | $0.27 secure, $0.16 community | |
+| runpod RTX 3090 (24 GB) | $0.50 secure, $0.22 community | |
+
+For comparison, a GitHub-hosted Linux 2-core runner in a private repository
+costs $0.006 per minute, which is $0.36 per hour.
+
+- **CPU jobs are cheaper on gcp.** A Runpod CPU pod costs about twice a gcp
+  spot VM of the same size, and it has no Docker. Use Runpod for GPUs.
+- **Runpod pods here are on demand, not spot.** They are not interrupted.
+- **Runpod pods here have no volume.** They use the temporary container disk
+  only, so a pod stopped by the second limit bills nothing, and a deleted
+  pod leaves nothing behind.
+- **Runpod credit is prepaid.** A run fails if the balance reaches zero. No
+  data is lost, because nothing is kept on the pod.
 
 ## Security
 
