@@ -20,7 +20,7 @@ const (
 	githubAPI = "https://api.github.com"
 	// RunnerImage is GitHub's own runner image, used on machines that have Docker.
 	RunnerImage = "ghcr.io/actions/actions-runner:latest"
-	// A job is given up after this many machines failed for it.
+	// A job gets at most this many machines.
 	githubAttempts = 3
 )
 
@@ -96,9 +96,11 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 	logger.Infof("\u2601  Waiting for jobs of %s with runs-on: [%s]", g.Repo, strings.Join([]string{"self-hosted", Label, g.Kind}, ", "))
 
 	var (
-		mu       sync.Mutex
-		running  = map[int64]bool{}
-		failures = map[int64]int{}
+		mu      sync.Mutex
+		running = map[int64]bool{}
+		// Every machine counts, also one that ran another job, so that a job
+		// which stays queued cannot start machines without end.
+		machines = map[int64]int{}
 		wg       sync.WaitGroup
 	)
 	for {
@@ -108,10 +110,12 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 		}
 		for _, job := range jobs {
 			mu.Lock()
-			start := g.wants(job.Labels) && !running[job.ID] && failures[job.ID] < githubAttempts && len(running) < g.MaxMachines
+			start := g.wants(job.Labels) && !running[job.ID] && machines[job.ID] < githubAttempts && len(running) < g.MaxMachines
 			if start {
 				running[job.ID] = true
+				machines[job.ID]++
 			}
+			attempt := machines[job.ID]
 			mu.Unlock()
 			if !start {
 				continue
@@ -122,8 +126,7 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 				defer mu.Unlock()
 				delete(running, job.ID)
 				if err != nil && ctx.Err() == nil {
-					failures[job.ID]++
-					logger.Errorf("Job %q (%d), attempt %d of %d: %v", job.Name, job.ID, failures[job.ID], githubAttempts, err)
+					logger.Errorf("Job %q (%d), machine %d of %d: %v", job.Name, job.ID, attempt, githubAttempts, err)
 				}
 			})
 		}
@@ -159,7 +162,8 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 		// Unique, because a dispatcher that was killed leaves its runner's name taken.
 		"name":            fmt.Sprintf("gca-%d-%d", job.ID, time.Now().UnixNano()),
 		"runner_group_id": 1,
-		"labels":          g.Labels(),
+		// GitHub adds self-hosted, linux and x64 itself.
+		"labels": []string{Label, g.Kind},
 	}, &jit)
 	if err != nil {
 		return fmt.Errorf("register a runner: %w", err)
@@ -226,7 +230,10 @@ func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
 	for _, status := range []string{"queued", "in_progress"} {
 		var runs struct {
 			Runs []struct {
-				ID int64 `json:"id"`
+				ID   int64 `json:"id"`
+				Head struct {
+					Name string `json:"full_name"`
+				} `json:"head_repository"`
 			} `json:"workflow_runs"`
 		}
 		// shortcut: first 100 runs and 100 jobs each, add paging when a repository queues more at once.
@@ -234,6 +241,10 @@ func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
 			return jobs, err
 		}
 		for _, run := range runs.Runs {
+			// A pull request from a fork runs the fork's code, which must not get a machine.
+			if !strings.EqualFold(run.Head.Name, g.Repo) {
+				continue
+			}
 			var list struct {
 				Jobs []githubJob `json:"jobs"`
 			}

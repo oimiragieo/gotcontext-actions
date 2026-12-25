@@ -26,9 +26,17 @@ func TestGitHubRunnerWants(t *testing.T) {
 	assert.False(t, g.wants([]string{"self-hosted", "gotcontext-actions", "gpu"}))
 }
 
-// serveFakeGitHub runs Serve against a fake GitHub with one job for this tool
-// and one for GitHub's own runners, until the job's runner is deleted.
-func serveFakeGitHub(t *testing.T, script string, jobOver bool) (p *fakeProvider, registrations int) {
+type fakeGitHub struct {
+	script     string
+	jobOver    bool          // the job completes without this runner, as soon as the runner is registered
+	staysQueue bool          // the job never leaves the queue
+	stopAfter  time.Duration // with staysQueue, how long to serve
+}
+
+// serve runs Serve against a fake GitHub that has one job for this tool, one
+// for GitHub's own runners and one from a fork. Unless the job stays queued,
+// it serves until the job's runner is deleted.
+func (f fakeGitHub) serve(t *testing.T) (p *fakeProvider, registrations int) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake machine needs a POSIX shell")
@@ -37,6 +45,9 @@ func serveFakeGitHub(t *testing.T, script string, jobOver bool) (p *fakeProvider
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if f.staysQueue {
+		time.AfterFunc(f.stopAfter, cancel)
+	}
 	var mu sync.Mutex
 	status := "queued"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +57,9 @@ func serveFakeGitHub(t *testing.T, script string, jobOver bool) (p *fakeProvider
 		switch r.Method + " " + r.URL.Path {
 		case "GET /repos/o/r/actions/runs":
 			if r.URL.Query().Get("status") == "queued" {
-				_, _ = w.Write([]byte(`{"workflow_runs":[{"id":1}]}`))
+				_, _ = w.Write([]byte(`{"workflow_runs":[
+					{"id":1,"head_repository":{"full_name":"o/r"}},
+					{"id":2,"head_repository":{"full_name":"fork/r"}}]}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"workflow_runs":[]}`))
@@ -56,7 +69,7 @@ func serveFakeGitHub(t *testing.T, script string, jobOver bool) (p *fakeProvider
 				{"id":11,"name":"hosted","status":"queued","labels":["ubuntu-latest"]}]}`))
 		case "POST /repos/o/r/actions/runners/generate-jitconfig":
 			registrations++
-			if jobOver {
+			if f.jobOver {
 				status = "completed"
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -66,9 +79,11 @@ func serveFakeGitHub(t *testing.T, script string, jobOver bool) (p *fakeProvider
 		case "GET /repos/o/r/actions/runners/7":
 			_, _ = w.Write([]byte(`{"id":7,"busy":false}`))
 		case "DELETE /repos/o/r/actions/runners/7":
-			status = "completed"
 			w.WriteHeader(http.StatusNoContent)
-			cancel()
+			if !f.staysQueue {
+				status = "completed"
+				cancel()
+			}
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		}
@@ -81,27 +96,35 @@ func serveFakeGitHub(t *testing.T, script string, jobOver bool) (p *fakeProvider
 		NewProvider: func() Provider { return p },
 		Machine:     Machine{MaxDuration: time.Minute},
 		Stdout:      io.Discard, Stderr: io.Discard,
-		url: server.URL, script: script,
+		url: server.URL, script: f.script,
 	}
 	require.NoError(t, g.Serve(ctx))
+	mu.Lock()
+	defer mu.Unlock()
 	return p, registrations
 }
 
 func TestGitHubRunnerRunsAQueuedJob(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "marker")
-	p, registrations := serveFakeGitHub(t, "cat jitconfig > "+quote(marker), false)
+	p, registrations := fakeGitHub{script: "cat jitconfig > " + quote(marker)}.serve(t)
 	config, err := os.ReadFile(marker)
 	require.NoError(t, err)
 	assert.Equal(t, "jit-secret", string(config))
-	assert.Equal(t, 1, registrations, "the job for GitHub's own runners gets no machine")
+	assert.Equal(t, 1, registrations, "jobs for GitHub's own runners and from forks get no machine")
 	assert.Len(t, p.created, 1)
 	assert.Equal(t, p.created, p.deleted)
 }
 
 func TestGitHubRunnerStopsAnIdleMachine(t *testing.T) {
 	start := time.Now()
-	p, _ := serveFakeGitHub(t, "exec sleep 60", true)
+	p, _ := fakeGitHub{script: "exec sleep 60", jobOver: true}.serve(t)
 	assert.Less(t, time.Since(start), 30*time.Second, "a machine whose job was cancelled must not wait for its limit")
 	assert.Len(t, p.created, 1)
+	assert.Equal(t, p.created, p.deleted)
+}
+
+func TestGitHubRunnerLimitsMachinesPerJob(t *testing.T) {
+	p, registrations := fakeGitHub{script: "true", staysQueue: true, stopAfter: 3 * time.Second}.serve(t)
+	assert.Equal(t, githubAttempts, registrations, "a job that stays queued must not start machines without end")
 	assert.Equal(t, p.created, p.deleted)
 }
