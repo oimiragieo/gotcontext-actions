@@ -83,9 +83,9 @@ done
 # bookworm docker-action-host-env. Tag matches the name act computes so the
 # test does not rebuild the image (the rebuild is what re-runs apt-get).
 build docker-action-host-env \
-  --file pkg/runner/testdata/docker-action-host-env/action/Dockerfile \
+  --file internal/runner/testdata/docker-action-host-env/action/Dockerfile \
   --tag act-docker-action-host-env-action-dockeraction:latest \
-  pkg/runner/testdata/docker-action-host-env/action
+  internal/runner/testdata/docker-action-host-env/action
 
 build bookworm-curl \
   --file .github/ci/fixtures/bookworm-curl.Dockerfile \
