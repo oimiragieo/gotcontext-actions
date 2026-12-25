@@ -80,9 +80,15 @@ sudo systemctl enable --now gotcontext-actions
 ```
 
 For `--cloud gcp`, the `ci` user needs the `gcloud` CLI signed in with a
-default project. Use one unit per repository and per cloud. If the service
-is killed without time to clean up, the provider still removes each machine
-after `--cloud-max-duration`.
+default project. Use one unit per repository and per cloud.
+
+- If the service is killed without time to clean up, for example by a power
+  loss, its machines are not deleted on restart. The provider removes each
+  one after `--cloud-max-duration`, so keep that limit close to your longest
+  job.
+- Stopping the service while a job runs deletes the job's machine. GitHub
+  shows that job as in progress until it notices the runner is gone, or
+  until the job's `timeout-minutes`.
 - A job that is cancelled before a runner takes it has its machine deleted
   within about 30 seconds. `--cloud-max-duration` still applies to every
   machine.

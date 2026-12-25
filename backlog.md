@@ -11,7 +11,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
 | C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
 | C6 | One machine per job for `--cloud` runs started from the command line | **NOT STARTED** | `--cloud-github` already uses one machine per job. |
-| C8 | Run the `--cloud-github` dispatcher as a service | **NOT STARTED** | A systemd unit is documented in `docs/cloud.md` but has not been run. The command loses its per-job machine counts when restarted. |
+| C8 | Run the `--cloud-github` dispatcher as a service | **NOT STARTED** | The systemd unit in `docs/cloud.md` was run in WSL on 2026-12-25. Open: after a hard kill the restarted command does not delete the machines of its previous life (the provider limit does), and it loses its per-job machine counts. |
 | C7 | Size cap when fetching artifacts from the machine | **NOT STARTED** | A hostile workflow with root on the machine can send an unbounded stream. Paths are confined; size is not. |
 | B6 | Dependabot [#19](https://github.com/oimiragieo/gotcontext-actions/pull/19)/[#20](https://github.com/oimiragieo/gotcontext-actions/pull/20) gomod groups, [#21](https://github.com/oimiragieo/gotcontext-actions/pull/21)/[#22](https://github.com/oimiragieo/gotcontext-actions/pull/22) otel | **OPEN** | This branch already moves otel to v1.48.0 and the Go line to 1.26.12, so #21/#22 should close as stale once it lands. Group PRs: one at a time. |
 | B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |

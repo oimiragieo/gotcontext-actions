@@ -60,6 +60,8 @@ Two mistakes found by live runs after `43d70b6`, both fixed in the next commit: 
 
 `bd1254b` makes the hook kill the runner on a refusal or on its own error, so that a step with `if: always()` cannot run. A push-triggered run with a build of `bd1254b` passed on gcp and runpod, and GitHub-hosted CI passed on that commit.
 
+The systemd unit from `docs/cloud.md` was run in WSL (as `gotcontext-actions-test`, with `--cloud runpod`) at `3c94baa`: it started, served a queued job, and `systemctl stop` during the job deleted the pod in 4 seconds with result `success`. During that test the WSL instance was shut down once without warning, most likely by WSL's idle timeout. The service came back on its own, but the pod of its first life stayed until I deleted it by hand; only the provider limit would have removed it.
+
 When testing live from Git Bash, stop the dispatcher with `taskkill //F //PID "$(cat /proc/$!/winpid)"`. `kill` does not reach the Windows process, and a leftover dispatcher serves the next test's jobs.
 
 Not run live: a job cancelled while its machine boots (unit tested), more queued jobs than `--cloud-max-machines`, private repositories.
