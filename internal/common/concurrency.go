@@ -84,7 +84,7 @@ func (c *ConcurrencyController) Acquire(ctx context.Context, group string, cance
 			g.holders = nil
 		}
 		if mode == "max" || len(g.holders) == 0 {
-			runCtx, cancel := context.WithCancel(ctx)
+			runCtx, cancel := context.WithCancel(ctx) //nolint:gosec // release calls cancel through the holder
 			h := &concurrencyHolder{cancel: cancel}
 			g.holders = append(g.holders, h)
 			c.mu.Unlock()

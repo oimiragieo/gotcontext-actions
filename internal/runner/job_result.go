@@ -29,13 +29,3 @@ func storeJobResult(job *model.Job, result string) {
 	}
 	job.Result = result
 }
-
-func loadJobResult(job *model.Job) string {
-	if job == nil {
-		return ""
-	}
-	mu := jobResultMutex(job)
-	mu.Lock()
-	defer mu.Unlock()
-	return job.Result
-}

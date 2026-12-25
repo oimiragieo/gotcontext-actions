@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"regexp"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -27,7 +29,10 @@ const (
 	teardownTimeout = 5 * time.Minute
 )
 
-var teardownRetryDelay = 5 * time.Second
+var (
+	teardownRetryDelay = 5 * time.Second
+	runID              = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
 
 // Machine describes the machine to create.
 type Machine struct {
@@ -65,7 +70,8 @@ type Options struct {
 	RunnerPath  string            // linux/amd64 runner to upload, empty to install Version
 	Version     string            // release to install when RunnerPath is empty
 	Args        []string          // runner arguments; the working directory is the parent of repo/
-	ArtifactDir string            // where to put artifacts/ from the machine, empty to skip
+	ArtifactDir string            // where to put the run's artifacts from the machine, empty to skip
+	RunID       string            // GITHUB_RUN_ID, the directory the artifact server stores this run in
 	Stdout      io.Writer
 	Stderr      io.Writer
 }
@@ -74,6 +80,9 @@ type Options struct {
 func Run(ctx context.Context, o Options) (err error) {
 	if o.Machine.MaxDuration < time.Minute {
 		return fmt.Errorf("the maximum cloud duration must be at least 1m, got %s", o.Machine.MaxDuration)
+	}
+	if o.ArtifactDir != "" && !runID.MatchString(o.RunID) {
+		return fmt.Errorf("GITHUB_RUN_ID %q must consist of letters, digits, _ and - to fetch artifacts", o.RunID)
 	}
 	logger := common.Logger(ctx)
 
@@ -126,7 +135,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		runErr = fmt.Errorf("the workflow failed on the cloud machine (exit status %d)", exit.ExitStatus())
 	}
 	if o.ArtifactDir != "" {
-		n, err := r.fetchArtifacts(runCtx, o.ArtifactDir)
+		n, err := r.fetchArtifacts(runCtx, o.RunID, filepath.Join(o.ArtifactDir, o.RunID))
 		if err != nil {
 			return errors.Join(runErr, fmt.Errorf("fetch artifacts: %w", err))
 		}

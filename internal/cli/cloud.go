@@ -238,7 +238,11 @@ func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options
 	if err != nil || !filepath.IsLocal(workflows) {
 		return cloud.Options{}, fmt.Errorf("--cloud needs the workflows inside %s, which is what gets uploaded", workdir)
 	}
-	args := []string{run.eventName, "--directory=repo", "--workflows=" + filepath.ToSlash(workflows), "--container-daemon-socket=" + input.cloud.daemonSocket()}
+	socket, err := input.cloud.daemonSocket(input.containerDaemonSocket)
+	if err != nil {
+		return cloud.Options{}, err
+	}
+	args := []string{"--directory=repo", "--workflows=" + filepath.ToSlash(workflows), "--container-daemon-socket=" + socket}
 
 	forwarded, err := cloudForwardedArgs(cmd)
 	if err != nil {
@@ -291,6 +295,8 @@ func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options
 			artifactDir = filepath.Join(CacheHomeDir, "artifacts")
 		}
 	}
+	// Last and after "--": the name can come from a workflow file, and must not be read as a flag.
+	args = append(args, "--", run.eventName)
 	return cloud.Options{
 		Machine: cloud.Machine{
 			Type:        input.cloud.machine,
@@ -304,6 +310,7 @@ func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options
 		Version:     cmd.Version,
 		Args:        args,
 		ArtifactDir: artifactDir,
+		RunID:       run.envs["GITHUB_RUN_ID"],
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 	}, nil
@@ -349,9 +356,14 @@ func (c *cloudInput) platformArgs(input *Input) []string {
 	return args
 }
 
-func (c *cloudInput) daemonSocket() string {
-	if c.provider == cloud.RunPod {
-		return "-"
+// daemonSocket keeps the user's choice not to mount the Docker socket into
+// job containers. A socket path would name a file on this computer.
+func (c *cloudInput) daemonSocket(requested string) (string, error) {
+	if c.provider == cloud.RunPod || requested == "-" {
+		return "-", nil
 	}
-	return ""
+	if requested != "" {
+		return "", errors.New("--container-daemon-socket names a socket on this computer; with --cloud only - is supported")
+	}
+	return "", nil
 }

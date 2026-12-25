@@ -45,8 +45,9 @@ func Start(claims map[string]any) (*Server, error) {
 	mux.HandleFunc("/token", s.handleToken)
 	mux.HandleFunc("/.well-known/openid-configuration", s.handleDiscovery)
 	mux.HandleFunc("/jwks", s.handleJWKS)
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		_ = http.Serve(ln, mux)
+		_ = server.Serve(ln)
 	}()
 	return s, nil
 }

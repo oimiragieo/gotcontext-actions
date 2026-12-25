@@ -36,10 +36,11 @@ func TestCloudOptions(t *testing.T) {
 	require.NoError(t, os.WriteFile(event, []byte("{}"), 0o600))
 	cmd, input := cloudCommand(t, "-C", dir, "--cloud=gcp", "-j", "build", "--matrix=os:linux", "--matrix=go:1",
 		"-P", "ubuntu-latest=img", "-s", "TOKEN=s3cret", "-e", event, "--cloud-zone=z1", "--cloud-zone=z2")
-	options, err := cloudOptions(cmd, input, cloudRun{eventName: "push", secrets: map[string]string{"TOKEN": "s3cret"}})
+	options, err := cloudOptions(cmd, input, cloudRun{eventName: "push", secrets: map[string]string{"TOKEN": "s3cret"}, envs: map[string]string{"GITHUB_RUN_ID": "42"}})
 	require.NoError(t, err)
 
-	assert.Equal(t, "push", options.Args[0])
+	assert.Equal(t, []string{"--", "push"}, options.Args[len(options.Args)-2:])
+	assert.Equal(t, "42", options.RunID)
 	for _, want := range []string{
 		"--directory=repo", "--workflows=.github/workflows", "--job=build", "--matrix=os:linux", "--matrix=go:1",
 		"--platform=ubuntu-latest=img", "--secret-file=../secrets.yml", "--eventpath=../event.json",
@@ -59,6 +60,17 @@ func TestCloudRefusesUnsupportedFlags(t *testing.T) {
 	cmd, input = cloudCommand(t, "--cloud=gcp", "-W", "../elsewhere")
 	_, err = cloudOptions(cmd, input, cloudRun{eventName: "push"})
 	require.ErrorContains(t, err, "workflows inside")
+}
+
+func TestCloudKeepsTheDockerSocketChoice(t *testing.T) {
+	cmd, input := cloudCommand(t, "--cloud=gcp", "--container-daemon-socket=-")
+	options, err := cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	require.NoError(t, err)
+	assert.Contains(t, options.Args, "--container-daemon-socket=-")
+
+	cmd, input = cloudCommand(t, "--cloud=gcp", "--container-daemon-socket=/var/run/docker.sock")
+	_, err = cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	require.Error(t, err)
 }
 
 func TestCloudRunPodRunsOnThePod(t *testing.T) {

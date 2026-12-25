@@ -42,6 +42,9 @@ linters:
             - "**/internal/artifacts/**"
             - "**/internal/artifactcache/**"
             - "**/internal/oidc/**"
+            - "**/internal/cloud/**"
+            # Integration tests may drive an adapter through the runner.
+            - "!$test"
           deny:
             - pkg: github.com/oimiragieo/gotcontext-actions/internal/runner
               desc: adapters must not import runner (dependency direction)

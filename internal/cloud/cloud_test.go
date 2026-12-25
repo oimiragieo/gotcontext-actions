@@ -118,7 +118,7 @@ func serve(conn net.Conn, config *ssh.ServerConfig) {
 				var payload struct{ Command string }
 				_ = ssh.Unmarshal(req.Payload, &payload)
 				go func() {
-					cmd := exec.Command("sh", "-c", payload.Command)
+					cmd := exec.Command("sh", "-c", payload.Command) //nolint:gosec // the fake machine runs what the client sends
 					cmd.Stdin, cmd.Stdout, cmd.Stderr = channel, channel, channel.Stderr()
 					_ = cmd.Run()
 					status := struct{ Status uint32 }{uint32(cmd.ProcessState.ExitCode())}
@@ -167,6 +167,7 @@ func runOnFake(ctx context.Context, t *testing.T, p *fakeProvider, runner string
 		RunnerPath:  runnerPath,
 		Args:        []string{"push", "--input=it's $HOME"},
 		ArtifactDir: artifacts,
+		RunID:       "1",
 		Stdout:      &out,
 		Stderr:      &out,
 	})
@@ -180,7 +181,7 @@ echo "args: $*"
 ls repo
 stat -c %a secrets.yml
 cat repo/hello.txt secrets.yml
-mkdir -p artifacts/1/result && echo data > artifacts/1/result/a.txt`)
+mkdir -p artifacts/1/result artifacts/2 && echo data > artifacts/1/result/a.txt && echo other > artifacts/2/b.txt`)
 	require.NoError(t, err)
 	assert.Contains(t, out, "args: push --input=it's $HOME")
 	assert.Contains(t, out, "600\nhelloTOKEN: s3cret")
@@ -188,6 +189,7 @@ mkdir -p artifacts/1/result && echo data > artifacts/1/result/a.txt`)
 	content, err := os.ReadFile(filepath.Join(artifacts, "1", "result", "a.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "data\n", string(content))
+	assert.NoDirExists(t, filepath.Join(artifacts, "2"), "only this run's artifacts are fetched")
 	assert.Len(t, p.created, 1)
 	assert.Equal(t, p.created, p.deleted)
 }
@@ -195,9 +197,9 @@ mkdir -p artifacts/1/result && echo data > artifacts/1/result/a.txt`)
 func TestRunDeletesMachineAfterFailure(t *testing.T) {
 	t.Run("workflow fails", func(t *testing.T) {
 		p := &fakeProvider{}
-		_, artifacts, err := runOnFake(context.Background(), t, p, "echo log > artifacts/log; exit 3")
+		_, artifacts, err := runOnFake(context.Background(), t, p, "mkdir artifacts/1; echo log > artifacts/1/log; exit 3")
 		require.ErrorContains(t, err, "exit status 3")
-		assert.FileExists(t, filepath.Join(artifacts, "log"))
+		assert.FileExists(t, filepath.Join(artifacts, "1", "log"))
 		assert.Equal(t, p.created, p.deleted)
 	})
 	t.Run("create fails after the machine may have started", func(t *testing.T) {
@@ -242,6 +244,7 @@ func TestRunReportsFailedDelete(t *testing.T) {
 func TestRunRejectsShortDuration(t *testing.T) {
 	p := &fakeProvider{}
 	require.Error(t, Run(context.Background(), Options{Provider: p}))
+	require.Error(t, Run(context.Background(), Options{Provider: p, Machine: Machine{MaxDuration: time.Hour}, ArtifactDir: "a", RunID: "../x"}))
 	assert.Empty(t, p.created)
 }
 

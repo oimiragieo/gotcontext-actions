@@ -238,11 +238,13 @@ func (r *remote) run(ctx context.Context, args []string) error {
 	return r.exec(ctx, fmt.Sprintf("cd %s; umask 022; %sexec ./%s %s", quote(r.root), script, runnerName, strings.Join(quoted, " ")), nil, r.stdout)
 }
 
-func (r *remote) fetchArtifacts(ctx context.Context, dst string) (int, error) {
+// fetchArtifacts copies only this run's directory, so workflow code cannot
+// replace the artifacts of other runs in dst's parent.
+func (r *remote) fetchArtifacts(ctx context.Context, runID, dst string) (int, error) {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := r.exec(ctx, fmt.Sprintf("tar czf - -C %s .", quote(path.Join(r.root, "artifacts"))), nil, pw)
+		err := r.exec(ctx, fmt.Sprintf("mkdir -p %[1]s; tar czf - -C %[1]s .", quote(path.Join(r.root, "artifacts", runID))), nil, pw)
 		pw.CloseWithError(err)
 		done <- err
 	}()

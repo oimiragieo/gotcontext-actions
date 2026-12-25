@@ -160,26 +160,34 @@ func newJobExecutor(info jobInfo, sf stepFactory, rc *RunContext) common.Executo
 		ctx, cancel := evaluateJobTimeout(ctx, rc)
 		defer cancel()
 
-		if rc.Run != nil && rc.Run.Job() != nil {
-			job := rc.Run.Job()
-			conc := job.Concurrency
-			if conc == nil && rc.Run.Workflow != nil {
-				conc = rc.Run.Workflow.Concurrency
-			}
-			if conc != nil && conc.Group != "" {
-				if cc := common.GetConcurrencyController(ctx); cc != nil {
-					eval := rc.NewExpressionEvaluator(ctx)
-					var release context.CancelFunc
-					ctx, release = cc.Acquire(ctx, eval.Interpolate(ctx, conc.Group), conc.CancelInProgress, conc.Queue)
-					defer release()
-				}
-			}
-		}
+		ctx, release := acquireJobConcurrency(ctx, rc)
+		defer release()
 
 		err := jobPipeline(ctx)
 		printStepSummaries(ctx, rc)
 		return err
 	}
+}
+
+// acquireJobConcurrency waits for the job's concurrency group, if it has one.
+func acquireJobConcurrency(ctx context.Context, rc *RunContext) (context.Context, context.CancelFunc) {
+	noop := func() {}
+	if rc.Run == nil || rc.Run.Job() == nil {
+		return ctx, noop
+	}
+	conc := rc.Run.Job().Concurrency
+	if conc == nil && rc.Run.Workflow != nil {
+		conc = rc.Run.Workflow.Concurrency
+	}
+	if conc == nil || conc.Group == "" {
+		return ctx, noop
+	}
+	cc := common.GetConcurrencyController(ctx)
+	if cc == nil {
+		return ctx, noop
+	}
+	eval := rc.NewExpressionEvaluator(ctx)
+	return cc.Acquire(ctx, eval.Interpolate(ctx, conc.Group), conc.CancelInProgress, conc.Queue)
 }
 
 func evaluateJobTimeout(ctx context.Context, rc *RunContext) (context.Context, context.CancelFunc) {
@@ -222,7 +230,7 @@ func printStepSummaries(ctx context.Context, rc *RunContext) {
 		aggregated.WriteString("\n\n")
 	}
 	if rc.Config != nil && rc.Config.StepSummaryFile != "" && aggregated.Len() > 0 {
-		if err := os.WriteFile(rc.Config.StepSummaryFile, []byte(aggregated.String()), 0o644); err != nil {
+		if err := os.WriteFile(rc.Config.StepSummaryFile, []byte(aggregated.String()), 0o600); err != nil {
 			logger.Warningf("failed to write step summary file %s: %v", rc.Config.StepSummaryFile, err)
 		} else {
 			logger.Infof("Wrote step summaries to %s", rc.Config.StepSummaryFile)
