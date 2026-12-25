@@ -62,6 +62,8 @@ Two mistakes found by live runs after `43d70b6`, both fixed in the next commit: 
 
 The systemd unit from `docs/cloud.md` was run in WSL (as `gotcontext-actions-test`, with `--cloud runpod`) at `3c94baa`: it started, served a queued job, and `systemctl stop` during the job deleted the pod in 4 seconds with result `success`. During that test the WSL instance was shut down once without warning, most likely by WSL's idle timeout. The service came back on its own, but the pod of its first life stayed until I deleted it by hand; only the provider limit would have removed it.
 
+Release rehearsal at `214ee28`, nothing published: a GoReleaser snapshot in a container built the archives for all platforms, and the real `install.sh` (with only the download host and the tag lookup pointed at a local server) installed `gotcontext-actions_Linux_x86_64.tar.gz`, verified its checksum and ran the binary. Do not use `git push --tags`; see backlog C1. The binary still prints `act version` for `--version`.
+
 When testing live from Git Bash, stop the dispatcher with `taskkill //F //PID "$(cat /proc/$!/winpid)"`. `kill` does not reach the Windows process, and a leftover dispatcher serves the next test's jobs.
 
 Not run live: a job cancelled while its machine boots (unit tested), more queued jobs than `--cloud-max-machines`, private repositories.

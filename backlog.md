@@ -6,7 +6,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 
 | ID | Item | State | Note |
 | --- | --- | --- | --- |
-| C1 | Publish a release from this repository | **OPEN — owner action** | No release exists (`gh release list` is empty). Until one does, `--cloud` on Windows/macOS needs `--cloud-runner`; the install-from-release path in `internal/cloud/ssh.go` has never run against a real release. |
+| C1 | Publish a release from this repository | **OPEN — owner action** | No release exists. Until one does, `--cloud` on Windows/macOS needs `--cloud-runner`. On 2026-12-25 at `214ee28` a GoReleaser snapshot built all archives and `install.sh` installed from them over a local web server (checksum verified, binary ran), so the remaining unknown is only the real GitHub download. Push one tag by name (`git push origin v0.1.0`): the local clone holds 99 upstream `v0.2.x` tags, the remote holds none, and `git push --tags` would start `release.yml` for every one of them. |
 | C3 | Retry a workflow when a spot VM is reclaimed | **NOT STARTED** | Today the run ends with an error and the VM is deleted. |
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
 | C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
