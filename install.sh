@@ -7,7 +7,7 @@ set -e
 usage() {
   this=$1
   cat <<EOF
-$this: download go binaries for nektos/act
+$this: download go binaries for oimiragieo/gotcontext-actions
 
 Usage: $this [-b bindir] [-d] [-f] [tag]
   -b sets bindir or installation directory, Defaults to ./bin
@@ -61,23 +61,23 @@ execute() {
 }
 get_binaries() {
   case "$PLATFORM" in
-    darwin/386) BINARIES="act" ;;
-    darwin/amd64) BINARIES="act" ;;
-    darwin/arm64) BINARIES="act" ;;
-    darwin/armv6) BINARIES="act" ;;
-    darwin/armv7) BINARIES="act" ;;
-    linux/386) BINARIES="act" ;;
-    linux/amd64) BINARIES="act" ;;
-    linux/arm64) BINARIES="act" ;;
-    linux/armv6) BINARIES="act" ;;
-    linux/armv7) BINARIES="act" ;;
-    linux/riscv64) BINARIES="act" ;;
-    windows/386) BINARIES="act" ;;
-    windows/amd64) BINARIES="act" ;;
-    windows/arm64) BINARIES="act" ;;
-    windows/armv6) BINARIES="act" ;;
-    windows/armv7) BINARIES="act" ;;
-    windows/riscv64) BINARIES="act" ;;
+    darwin/386) BINARIES="gotcontext-actions" ;;
+    darwin/amd64) BINARIES="gotcontext-actions" ;;
+    darwin/arm64) BINARIES="gotcontext-actions" ;;
+    darwin/armv6) BINARIES="gotcontext-actions" ;;
+    darwin/armv7) BINARIES="gotcontext-actions" ;;
+    linux/386) BINARIES="gotcontext-actions" ;;
+    linux/amd64) BINARIES="gotcontext-actions" ;;
+    linux/arm64) BINARIES="gotcontext-actions" ;;
+    linux/armv6) BINARIES="gotcontext-actions" ;;
+    linux/armv7) BINARIES="gotcontext-actions" ;;
+    linux/riscv64) BINARIES="gotcontext-actions" ;;
+    windows/386) BINARIES="gotcontext-actions" ;;
+    windows/amd64) BINARIES="gotcontext-actions" ;;
+    windows/arm64) BINARIES="gotcontext-actions" ;;
+    windows/armv6) BINARIES="gotcontext-actions" ;;
+    windows/armv7) BINARIES="gotcontext-actions" ;;
+    windows/riscv64) BINARIES="gotcontext-actions" ;;
     *)
       log_crit "platform $PLATFORM is not supported.  Make sure this script is up-to-date and file request at https://github.com/${PREFIX}/issues/new"
       exit 1
@@ -392,10 +392,10 @@ End of functions from https://github.com/client9/shlib
 ------------------------------------------------------------------------
 EOF
 
-PROJECT_NAME="act"
-OWNER=nektos
-REPO="act"
-BINARY=act
+PROJECT_NAME="gotcontext-actions"
+OWNER=oimiragieo
+REPO="gotcontext-actions"
+BINARY=gotcontext-actions
 FORMAT=tar.gz
 OS=$(uname_os)
 ARCH=$(uname_arch)

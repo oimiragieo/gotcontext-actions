@@ -16,14 +16,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/docker/go-connections/nat"
+	log "github.com/sirupsen/logrus"
+
+	"github.com/opencontainers/selinux/go-selinux"
+	"gopkg.in/yaml.v3"
+
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
 	"github.com/oimiragieo/gotcontext-actions/internal/container"
+	exprparser "github.com/oimiragieo/gotcontext-actions/internal/expr"
 	"github.com/oimiragieo/gotcontext-actions/internal/model"
-	"github.com/opencontainers/selinux/go-selinux"
 )
 
 // RunContext contains info about current job
@@ -283,6 +289,10 @@ func (rc *RunContext) startJobContainer() common.Executor {
 		envList = append(envList, fmt.Sprintf("%s=%s", "LANG", "C.UTF-8")) // Use same locale as GitHub Actions
 
 		ext := container.LinuxContainerEnvironmentExtensions{}
+		restrictOptions, restrictJobOptions, err := rc.checkWorkflowContainerVolumes(ctx)
+		if err != nil {
+			return err
+		}
 		binds, mounts := rc.GetBindsAndMounts()
 
 		// specify the network to which the container will connect when `docker create` stage. (like execute command line: docker create --network <networkName> <image>)
@@ -329,24 +339,25 @@ func (rc *RunContext) startJobContainer() common.Executor {
 
 			serviceContainerName := createContainerName(rc.jobContainerName(), serviceID)
 			c := container.NewContainer(&container.NewContainerInput{
-				Name:           serviceContainerName,
-				WorkingDir:     ext.ToContainerPath(rc.Config.Workdir),
-				Image:          imageName,
-				Username:       username,
-				Password:       password,
-				Env:            envs,
-				Mounts:         serviceMounts,
-				Binds:          serviceBinds,
-				Stdout:         logWriter,
-				Stderr:         logWriter,
-				Privileged:     rc.Config.Privileged,
-				UsernsMode:     rc.Config.UsernsMode,
-				Platform:       rc.Config.ContainerArchitecture,
-				Options:        rc.ExprEval.Interpolate(ctx, spec.Options),
-				NetworkMode:    networkName,
-				NetworkAliases: []string{serviceID},
-				ExposedPorts:   exposedPorts,
-				PortBindings:   portBindings,
+				Name:            serviceContainerName,
+				WorkingDir:      ext.ToContainerPath(rc.Config.Workdir),
+				Image:           imageName,
+				Username:        username,
+				Password:        password,
+				Env:             envs,
+				Mounts:          serviceMounts,
+				Binds:           serviceBinds,
+				Stdout:          logWriter,
+				Stderr:          logWriter,
+				Privileged:      rc.Config.Privileged,
+				UsernsMode:      rc.Config.UsernsMode,
+				Platform:        rc.Config.ContainerArchitecture,
+				Options:         rc.ExprEval.Interpolate(ctx, spec.Options),
+				RestrictOptions: restrictOptions,
+				NetworkMode:     networkName,
+				NetworkAliases:  []string{serviceID},
+				ExposedPorts:    exposedPorts,
+				PortBindings:    portBindings,
 			})
 			rc.ServiceContainers = append(rc.ServiceContainers, c)
 		}
@@ -391,24 +402,25 @@ func (rc *RunContext) startJobContainer() common.Executor {
 		}
 
 		rc.JobContainer = container.NewContainer(&container.NewContainerInput{
-			Cmd:            nil,
-			Entrypoint:     []string{"tail", "-f", "/dev/null"},
-			WorkingDir:     ext.ToContainerPath(rc.Config.Workdir),
-			Image:          image,
-			Username:       username,
-			Password:       password,
-			Name:           name,
-			Env:            envList,
-			Mounts:         mounts,
-			NetworkMode:    jobContainerNetwork,
-			NetworkAliases: []string{rc.Name},
-			Binds:          binds,
-			Stdout:         logWriter,
-			Stderr:         logWriter,
-			Privileged:     rc.Config.Privileged,
-			UsernsMode:     rc.Config.UsernsMode,
-			Platform:       rc.Config.ContainerArchitecture,
-			Options:        rc.options(ctx),
+			Cmd:             nil,
+			Entrypoint:      []string{"tail", "-f", "/dev/null"},
+			WorkingDir:      ext.ToContainerPath(rc.Config.Workdir),
+			Image:           image,
+			Username:        username,
+			Password:        password,
+			Name:            name,
+			Env:             envList,
+			Mounts:          mounts,
+			NetworkMode:     jobContainerNetwork,
+			NetworkAliases:  []string{rc.Name},
+			Binds:           binds,
+			Stdout:          logWriter,
+			Stderr:          logWriter,
+			Privileged:      rc.Config.Privileged,
+			UsernsMode:      rc.Config.UsernsMode,
+			Platform:        rc.Config.ContainerArchitecture,
+			Options:         rc.options(ctx),
+			RestrictOptions: restrictJobOptions,
 		})
 		if rc.JobContainer == nil {
 			return errors.New("Failed to create job container")
@@ -675,7 +687,7 @@ func (rc *RunContext) startContainer() common.Executor {
 func (rc *RunContext) IsHostEnv(ctx context.Context) bool {
 	platform := rc.runsOnImage(ctx)
 	image := rc.containerImage(ctx)
-	return image == "" && strings.EqualFold(platform, "-self-hosted")
+	return image == "" && common.IsHostPlatform(platform)
 }
 
 func (rc *RunContext) stopContainer() common.Executor {
@@ -729,6 +741,176 @@ func (rc *RunContext) Executor() (common.Executor, error) {
 		}
 		return nil
 	}, nil
+}
+
+func (rc *RunContext) containerImage(ctx context.Context) string {
+	job := rc.Run.Job()
+
+	c := job.Container()
+	if c != nil {
+		return rc.ExprEval.Interpolate(ctx, c.Image)
+	}
+
+	return ""
+}
+
+func (rc *RunContext) runsOnImage(ctx context.Context) string {
+	if rc.Run.Job().RunsOn() == nil {
+		common.Logger(ctx).Errorf("'runs-on' key not defined in %s", rc.String())
+	}
+
+	for _, platformName := range rc.runsOnPlatformNames(ctx) {
+		image := rc.Config.Platforms[strings.ToLower(platformName)]
+		if image != "" {
+			return image
+		}
+	}
+
+	return ""
+}
+
+func (rc *RunContext) runsOnPlatformNames(ctx context.Context) []string {
+	job := rc.Run.Job()
+
+	if job.RunsOn() == nil {
+		return []string{}
+	}
+
+	// Evaluate a deep copy so concurrent matrix cells do not race on job.RawRunsOn.
+	rawCopy := cloneYAMLNode(&job.RawRunsOn)
+	if err := rc.ExprEval.EvaluateYamlNode(ctx, rawCopy); err != nil {
+		common.Logger(ctx).Errorf("Error while evaluating runs-on: %v", err)
+		return []string{}
+	}
+
+	tmp := *job
+	tmp.RawRunsOn = *rawCopy
+	return tmp.RunsOn()
+}
+
+func cloneYAMLNode(n *yaml.Node) *yaml.Node {
+	cp := *n
+	cp.Content = make([]*yaml.Node, len(n.Content))
+	for i, c := range n.Content {
+		cp.Content[i] = cloneYAMLNode(c)
+	}
+	return &cp
+}
+
+func (rc *RunContext) platformImage(ctx context.Context) string {
+	if containerImage := rc.containerImage(ctx); containerImage != "" {
+		return containerImage
+	}
+
+	return rc.runsOnImage(ctx)
+}
+
+const (
+	ContainerOptionsPolicyAuto     = "auto"
+	ContainerOptionsPolicyRestrict = "restrict"
+	ContainerOptionsPolicyAllow    = "allow"
+)
+
+// restrictWorkflowContainerOptions reports whether container options and
+// host-path volumes from the workflow are restricted. The auto policy
+// restricts them only when the Docker socket is not mounted into the job,
+// because a mounted socket already gives the job full control of the daemon.
+func (rc *RunContext) restrictWorkflowContainerOptions() (bool, error) {
+	switch rc.Config.ContainerOptionsPolicy {
+	case "", ContainerOptionsPolicyAuto:
+		return rc.Config.ContainerDaemonSocket == "-", nil
+	case ContainerOptionsPolicyRestrict:
+		return true, nil
+	case ContainerOptionsPolicyAllow:
+		return false, nil
+	}
+	return false, fmt.Errorf("unknown container options policy %q, expected %s, %s or %s",
+		rc.Config.ContainerOptionsPolicy, ContainerOptionsPolicyAuto, ContainerOptionsPolicyRestrict, ContainerOptionsPolicyAllow)
+}
+
+// checkWorkflowContainerVolumes reports whether workflow container options
+// are restricted for services and for the job container, and if so rejects
+// host-path volumes on both. Job container options only come from the
+// workflow when the job sets container:.
+func (rc *RunContext) checkWorkflowContainerVolumes(ctx context.Context) (bool, bool, error) {
+	restrict, err := rc.restrictWorkflowContainerOptions()
+	if err != nil || !restrict {
+		return restrict, false, err
+	}
+	job := rc.Run.Job()
+	for serviceID, spec := range job.Services {
+		volumes := make([]string, 0, len(spec.Volumes))
+		for _, v := range spec.Volumes {
+			volumes = append(volumes, rc.ExprEval.Interpolate(ctx, v))
+		}
+		if err := checkWorkflowVolumes(fmt.Sprintf("services.%s.volumes", serviceID), volumes); err != nil {
+			return true, false, err
+		}
+	}
+	c := job.Container()
+	if c == nil {
+		return true, false, nil
+	}
+	return true, true, checkWorkflowVolumes("container.volumes", c.Volumes)
+}
+
+// checkWorkflowVolumes rejects host-path binds. Named and anonymous volumes
+// are allowed.
+func checkWorkflowVolumes(key string, volumes []string) error {
+	for _, v := range volumes {
+		if strings.Contains(v, ":") && (filepath.IsAbs(v) || strings.HasPrefix(v, "/")) {
+			return fmt.Errorf("%s: host path volume %q is not allowed (%s)", key, v, container.UnsafeOptionsHint)
+		}
+	}
+	return nil
+}
+
+func (rc *RunContext) options(ctx context.Context) string {
+	job := rc.Run.Job()
+	c := job.Container()
+	if c != nil {
+		return rc.ExprEval.Interpolate(ctx, c.Options)
+	}
+
+	return rc.Config.ContainerOptions
+}
+
+func (rc *RunContext) isEnabled(ctx context.Context) (bool, error) {
+	job := rc.Run.Job()
+	l := common.Logger(ctx)
+	runJob, runJobErr := EvalBool(ctx, rc.ExprEval, job.If.Value, exprparser.DefaultStatusCheckSuccess)
+	jobType, jobTypeErr := job.Type()
+
+	if runJobErr != nil {
+		return false, fmt.Errorf("  \u274C  Error in if-expression: \"if: %s\" (%s)", job.If.Value, runJobErr)
+	}
+
+	if jobType == model.JobTypeInvalid {
+		return false, jobTypeErr
+	}
+
+	if !runJob {
+		rc.result("skipped")
+		l.WithField("jobResult", "skipped").Debugf("Skipping job '%s' due to '%s'", job.Name, job.If.Value)
+		return false, nil
+	}
+
+	if jobType != model.JobTypeDefault {
+		return true, nil
+	}
+
+	img := rc.platformImage(ctx)
+	if img == "" {
+		names := rc.runsOnPlatformNames(ctx)
+		for _, platformName := range names {
+			l.Infof("\U0001F6A7  Skipping unsupported platform -- Try running with `-P %+v=...`", platformName)
+		}
+		if rc.Config.StrictPlatforms {
+			return false, fmt.Errorf("job '%s' runs-on unsupported platform(s) %v (strict-platforms)", job.Name, names)
+		}
+		return false, nil
+	}
+	return true, nil
 }
 
 func mergeMaps(maps ...map[string]string) map[string]string {
@@ -929,6 +1111,135 @@ func nestedMapLookup(m map[string]interface{}, ks ...string) (rval interface{}) 
 	}
 	// 1+ more keys
 	return nestedMapLookup(m, ks[1:]...)
+}
+
+func (rc *RunContext) withGithubEnv(ctx context.Context, github *model.GithubContext, env map[string]string) map[string]string {
+	env["CI"] = "true"
+	env["GITHUB_WORKFLOW"] = github.Workflow
+	env["GITHUB_RUN_ATTEMPT"] = github.RunAttempt
+	env["GITHUB_RUN_ID"] = github.RunID
+	env["GITHUB_RUN_NUMBER"] = github.RunNumber
+	env["GITHUB_ACTION"] = github.Action
+	env["GITHUB_ACTION_PATH"] = github.ActionPath
+	env["GITHUB_ACTION_REPOSITORY"] = github.ActionRepository
+	env["GITHUB_ACTION_REF"] = github.ActionRef
+	env["GITHUB_ACTIONS"] = "true"
+	env["GITHUB_ACTOR"] = github.Actor
+	env["GITHUB_REPOSITORY"] = github.Repository
+	env["GITHUB_EVENT_NAME"] = github.EventName
+	env["GITHUB_EVENT_PATH"] = github.EventPath
+	env["GITHUB_WORKSPACE"] = github.Workspace
+	env["GITHUB_SHA"] = github.Sha
+	env["GITHUB_REF"] = github.Ref
+	env["GITHUB_REF_NAME"] = github.RefName
+	env["GITHUB_REF_TYPE"] = github.RefType
+	env["GITHUB_JOB"] = github.Job
+	env["GITHUB_REPOSITORY_OWNER"] = github.RepositoryOwner
+	env["GITHUB_RETENTION_DAYS"] = github.RetentionDays
+	env["RUNNER_PERFLOG"] = github.RunnerPerflog
+	env["RUNNER_TRACKING_ID"] = github.RunnerTrackingID
+	env["GITHUB_BASE_REF"] = github.BaseRef
+	env["GITHUB_HEAD_REF"] = github.HeadRef
+	env["GITHUB_SERVER_URL"] = github.ServerURL
+	env["GITHUB_API_URL"] = github.APIURL
+	env["GITHUB_GRAPHQL_URL"] = github.GraphQLURL
+
+	if rc.Config.ArtifactServerPath != "" {
+		setActionRuntimeVars(rc, env)
+	}
+
+	for _, platformName := range rc.runsOnPlatformNames(ctx) {
+		if platformName != "" {
+			if platformName == "ubuntu-latest" {
+				// hardcode current ubuntu-latest since we have no way to check that 'on the fly'
+				env["ImageOS"] = "ubuntu24"
+			} else {
+				platformName = strings.SplitN(strings.Replace(platformName, `-`, ``, 1), `.`, 2)[0]
+				env["ImageOS"] = platformName
+			}
+		}
+	}
+
+	return env
+}
+
+func setActionRuntimeVars(rc *RunContext, env map[string]string) {
+	actionsRuntimeURL := os.Getenv("ACTIONS_RUNTIME_URL")
+	if actionsRuntimeURL == "" {
+		actionsRuntimeURL = fmt.Sprintf("http://%s:%s/", rc.Config.ArtifactServerAddr, rc.Config.ArtifactServerPort)
+	}
+	env["ACTIONS_RUNTIME_URL"] = actionsRuntimeURL
+	env["ACTIONS_RESULTS_URL"] = actionsRuntimeURL
+
+	actionsRuntimeToken := os.Getenv("ACTIONS_RUNTIME_TOKEN")
+	if actionsRuntimeToken == "" {
+		runID := int64(1)
+		if rid, ok := rc.Config.Env["GITHUB_RUN_ID"]; ok {
+			runID, _ = strconv.ParseInt(rid, 10, 64)
+		}
+		var tokenErr error
+		actionsRuntimeToken, tokenErr = common.CreateSignedAuthorizationToken(rc.Config.ArtifactServerAuthKey, runID, runID, runID)
+		if tokenErr != nil {
+			log.Errorf("failed to create artifact runtime token: %v", tokenErr)
+		}
+	}
+	env["ACTIONS_RUNTIME_TOKEN"] = actionsRuntimeToken
+}
+
+func (rc *RunContext) handleCredentials(ctx context.Context) (string, string, error) {
+	// TODO: remove below 2 lines when we can release act with breaking changes
+	username := rc.Config.Secrets["DOCKER_USERNAME"]
+	password := rc.Config.Secrets["DOCKER_PASSWORD"]
+
+	container := rc.Run.Job().Container()
+	if container == nil || container.Credentials == nil {
+		return username, password, nil
+	}
+
+	if container.Credentials != nil && len(container.Credentials) != 2 {
+		err := fmt.Errorf("invalid property count for key 'credentials:'")
+		return "", "", err
+	}
+
+	ee := rc.NewExpressionEvaluator(ctx)
+	if username = ee.Interpolate(ctx, container.Credentials["username"]); username == "" {
+		err := fmt.Errorf("failed to interpolate container.credentials.username")
+		return "", "", err
+	}
+	if password = ee.Interpolate(ctx, container.Credentials["password"]); password == "" {
+		err := fmt.Errorf("failed to interpolate container.credentials.password")
+		return "", "", err
+	}
+
+	if container.Credentials["username"] == "" || container.Credentials["password"] == "" {
+		err := fmt.Errorf("container.credentials cannot be empty")
+		return "", "", err
+	}
+
+	return username, password, nil
+}
+
+func (rc *RunContext) handleServiceCredentials(ctx context.Context, creds map[string]string) (username, password string, err error) {
+	if creds == nil {
+		return
+	}
+	if len(creds) != 2 {
+		err = fmt.Errorf("invalid property count for key 'credentials:'")
+		return
+	}
+
+	ee := rc.NewExpressionEvaluator(ctx)
+	if username = ee.Interpolate(ctx, creds["username"]); username == "" {
+		err = fmt.Errorf("failed to interpolate credentials.username")
+		return
+	}
+
+	if password = ee.Interpolate(ctx, creds["password"]); password == "" {
+		err = fmt.Errorf("failed to interpolate credentials.password")
+		return
+	}
+
+	return
 }
 
 // GetServiceBindsAndMounts returns the binds and mounts for the service container, resolving paths as appropriate

@@ -1,17 +1,10 @@
 package main
 
-import (
-	_ "embed"
+import "github.com/oimiragieo/gotcontext-actions/internal/cli"
 
-	"github.com/oimiragieo/gotcontext-actions/internal/cli"
-	"github.com/oimiragieo/gotcontext-actions/internal/common"
-)
-
-//go:embed VERSION
+// version is set at build time with -ldflags "-X main.version=...".
 var version string
 
 func main() {
-	ctx, cancel := common.CreateGracefulJobCancellationContext()
-	defer cancel()
-	cli.Execute(ctx, version)
+	cli.Main(version)
 }
