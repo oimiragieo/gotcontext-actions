@@ -58,6 +58,8 @@ Verified live on 2026-12-25 against this repository with a throwaway branch: a p
 
 Two mistakes found by live runs after `43d70b6`, both fixed in the next commit: registering runners without the `self-hosted` label left every job queued (GitHub does not add it for these registrations), and the first hook picked the runner's `node24_alpine` build, which cannot run, so it refused every job. Between `43d70b6` and that commit, `main` could not serve jobs.
 
+`bd1254b` makes the hook kill the runner on a refusal or on its own error, so that a step with `if: always()` cannot run. A push-triggered run with a build of `bd1254b` passed on gcp and runpod, and GitHub-hosted CI passed on that commit.
+
 When testing live from Git Bash, stop the dispatcher with `taskkill //F //PID "$(cat /proc/$!/winpid)"`. `kill` does not reach the Windows process, and a leftover dispatcher serves the next test's jobs.
 
 Not run live: a job cancelled while its machine boots (unit tested), more queued jobs than `--cloud-max-machines`, private repositories.

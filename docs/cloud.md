@@ -48,6 +48,41 @@ jobs:
 - Pull requests from forks get no machine, and a runner that GitHub hands
   such a job stops itself before any step runs. `pull_request_target` runs are
   refused the same way when the pull request comes from a fork.
+
+### Run it as a service
+
+On a Linux computer that is always on, a systemd unit keeps the command
+running and restarts it after a crash or a reboot:
+
+```ini
+# /etc/systemd/system/gotcontext-actions.service
+[Unit]
+Description=gotcontext-actions cloud runners for owner/repo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ci
+# Holds GITHUB_TOKEN=... and, for runpod, RUNPOD_API_KEY=... ; chmod 600.
+EnvironmentFile=/etc/gotcontext-actions.env
+ExecStart=/usr/local/bin/gotcontext-actions --cloud gcp --cloud-github owner/repo
+Restart=always
+RestartSec=10
+# Stopping deletes the machines first, which can take a few minutes.
+TimeoutStopSec=330
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now gotcontext-actions
+```
+
+For `--cloud gcp`, the `ci` user needs the `gcloud` CLI signed in with a
+default project. Use one unit per repository and per cloud. If the service
+is killed without time to clean up, the provider still removes each machine
+after `--cloud-max-duration`.
 - A job that is cancelled before a runner takes it has its machine deleted
   within about 30 seconds. `--cloud-max-duration` still applies to every
   machine.
