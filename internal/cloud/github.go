@@ -26,21 +26,40 @@ const (
 
 var githubPollDelay = 15 * time.Second
 
+// githubHook makes the runner refuse a job of a pull request from a fork,
+// before any step runs. GitHub picks the job for a runner by labels alone, so
+// this cannot be decided when the machine is started. It fails closed.
+const githubHook = `cat > job-started.sh <<'HOOK'
+#!/bin/bash
+# Not the node*_alpine builds, which do not run here.
+node=$(ls -d "$(dirname "$0")"/externals/node[0-9][0-9]/bin/node | tail -n 1)
+exec "$node" -e '
+const e = JSON.parse(require("fs").readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+const head = e.pull_request && e.pull_request.head && e.pull_request.head.repo;
+if (e.pull_request && (!head || head.full_name.toLowerCase() !== process.env.GITHUB_REPOSITORY.toLowerCase())) {
+  console.error("gotcontext-actions: pull requests from forks do not run on these machines");
+  process.exit(1);
+}'
+HOOK
+chmod +x job-started.sh
+export ACTIONS_RUNNER_HOOK_JOB_STARTED="$PWD/job-started.sh"
+`
+
 // gcpRunnerScript runs GitHub's runner in its image. The runner directory has
 // the same path on the host, so that job and service containers, which the
 // host's Docker starts, can mount it.
 const gcpRunnerScript = `mkdir -p r; cd r
-export HOME="$PWD" ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
+` + githubHook + `export HOME="$PWD" ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
 rm ../jitconfig
 exec docker run --quiet --rm --user root -e RUNNER_ALLOW_RUNASROOT=1 -e ACTIONS_RUNNER_INPUT_JITCONFIG \
-  -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false \
+  -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false -e ACTIONS_RUNNER_HOOK_JOB_STARTED \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" ` + RunnerImage + ` \
   sh -c 'cp -a /home/runner/. . && exec ./run.sh'`
 
 // runpodRunnerScript runs GitHub's runner directly in the pod, which has no Docker.
 const runpodRunnerScript = `mkdir -p r; cd r
 curl -fsSL %s | tar xz
-# The default pod image has no ICU library, which the runner otherwise requires.
+` + githubHook + `# The default pod image has no ICU library, which the runner otherwise requires.
 export RUNNER_ALLOW_RUNASROOT=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
 rm ../jitconfig
 exec ./run.sh`
@@ -162,8 +181,8 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 		// Unique, because a dispatcher that was killed leaves its runner's name taken.
 		"name":            fmt.Sprintf("gca-%d-%d", job.ID, time.Now().UnixNano()),
 		"runner_group_id": 1,
-		// GitHub adds self-hosted, linux and x64 itself.
-		"labels": []string{Label, g.Kind},
+		// All of them: GitHub does not add self-hosted to a runner registered this way.
+		"labels": g.Labels(),
 	}, &jit)
 	if err != nil {
 		return fmt.Errorf("register a runner: %w", err)

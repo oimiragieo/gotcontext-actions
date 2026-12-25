@@ -43,6 +43,11 @@ jobs:
   job only.
 - `--cloud-max-machines` (default 4) limits how many machines run at once.
   Further jobs wait in GitHub's queue.
+- A job gets at most three machines. After that it stays queued until you
+  cancel it or restart the command.
+- Pull requests from forks get no machine, and a runner that GitHub hands
+  such a job fails it before any step runs. `pull_request_target` runs are
+  refused the same way when the pull request comes from a fork.
 - A job that is cancelled before a runner takes it has its machine deleted
   within about 30 seconds. `--cloud-max-duration` still applies to every
   machine.

@@ -54,6 +54,11 @@ Verified live on 2026-12-25 against this repository with a throwaway branch: a p
 | runpod job with `actions/setup-node` | passed |
 | runner that cannot start (missing library, first attempt) | three attempts, each pod deleted, then given up |
 | dispatcher killed while a runner name is registered | next start hit a name conflict; names are now unique |
+| job-started hook that refuses fork pull requests | ran on gcp and runpod for a push and allowed it; fork, deleted-fork, broken and missing events refused in a container test of the same script. No real fork pull request was opened. |
+
+Two mistakes found by live runs after `43d70b6`, both fixed in the next commit: registering runners without the `self-hosted` label left every job queued (GitHub does not add it for these registrations), and the first hook picked the runner's `node24_alpine` build, which cannot run, so it refused every job. Between `43d70b6` and that commit, `main` could not serve jobs.
+
+When testing live from Git Bash, stop the dispatcher with `taskkill //F //PID "$(cat /proc/$!/winpid)"`. `kill` does not reach the Windows process, and a leftover dispatcher serves the next test's jobs.
 
 Not run live: a job cancelled while its machine boots (unit tested), more queued jobs than `--cloud-max-machines`, private repositories.
 

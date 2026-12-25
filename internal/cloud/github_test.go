@@ -69,6 +69,8 @@ func (f fakeGitHub) serve(t *testing.T) (p *fakeProvider, registrations int) {
 				{"id":11,"name":"hosted","status":"queued","labels":["ubuntu-latest"]}]}`))
 		case "POST /repos/o/r/actions/runners/generate-jitconfig":
 			registrations++
+			body, _ := io.ReadAll(r.Body)
+			assert.Contains(t, string(body), `"self-hosted"`, "GitHub assigns no job to a runner without it")
 			if f.jobOver {
 				status = "completed"
 			}

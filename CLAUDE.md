@@ -46,6 +46,7 @@ testify; fixtures under `internal/runner/testdata/` (vendored action `node_modul
 ## Cloud runs (2026-12)
 
 - `--cloud-github owner/repo` (`internal/cloud/github.go`) polls a repository's queued jobs and starts one machine per job with GitHub's own runner. It reuses `cloud.Run` through `Options.Script`; keep it that way so teardown stays in one place.
+- Runner registrations must list `self-hosted` themselves, and the job-started hook must use `externals/node[0-9][0-9]`, not the `_alpine` builds. Both were broken once and only a live run showed it.
 - Every new CLI flag needs an entry in `cloudFlags` (`internal/cli/cloud.go`): forwarded, handled, or left out to be refused. `TestCloudFlagsExist` checks the table against the real flags.
 - Teardown is registered before the create call and ignores cancellation. Do not call the provider before that `defer` in `cloud.Run`.
 - The provider-side limit is the backstop for a dead client: GCP `--max-run-duration` + `DELETE`, Runpod `timeout` on the pod's main process + `terminateOnExit`. Keep both when touching `gcp.go` / `runpod.go`.
