@@ -72,6 +72,7 @@ type Input struct {
 	validate                           bool
 	strict                             bool
 	concurrentJobs                     int
+	cloud                              cloudInput
 }
 
 func (i *Input) resolve(path string) string {

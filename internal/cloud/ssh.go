@@ -1,0 +1,286 @@
+package cloud
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/go-git/go-billy/v5/helper/polyfill"
+	"github.com/go-git/go-billy/v5/osfs"
+	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/filecollector"
+)
+
+const (
+	runnerName  = "gotcontext-actions"
+	releaseRepo = "oimiragieo/gotcontext-actions"
+
+	handshakeTimeout = 15 * time.Second
+)
+
+var (
+	dialRetryDelay    = 2 * time.Second
+	keepaliveInterval = 15 * time.Second
+)
+
+// newKey makes a P-384 key, the strongest type OpenSSH servers accept until they
+// support ML-DSA. The default key exchange already prefers an ML-KEM hybrid.
+func newKey() (ssh.Signer, []byte, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	return signer, pem.EncodeToMemory(block), err
+}
+
+// dial retries until the machine answers with the expected host key. A
+// different key is not fatal at first: a machine can serve its own key for a
+// moment before the startup script installs ours. Nothing is sent to it then.
+func dial(ctx context.Context, ep Endpoint, login ssh.Signer, host ssh.PublicKey) (*ssh.Client, error) {
+	config := &ssh.ClientConfig{
+		User:              ep.User,
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(login)},
+		HostKeyCallback:   ssh.FixedHostKey(host),
+		HostKeyAlgorithms: []string{ssh.KeyAlgoECDSA384},
+	}
+	for {
+		client, err := dialOnce(ctx, ep.Addr, config)
+		if err == nil {
+			go keepalive(client)
+			return client, nil
+		}
+		if sleep(ctx, dialRetryDelay) != nil {
+			return nil, errors.Join(ctx.Err(), err)
+		}
+	}
+}
+
+func dialOnce(ctx context.Context, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	dialer := net.Dialer{Timeout: handshakeTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+// keepalive closes the connection when the machine stops answering. A
+// reclaimed spot machine disappears without closing its connections.
+func keepalive(client *ssh.Client) {
+	for {
+		reply := make(chan error, 1)
+		go func() {
+			_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+			reply <- err
+		}()
+		select {
+		case err := <-reply:
+			if err != nil {
+				return
+			}
+		case <-time.After(2 * keepaliveInterval):
+			client.Close()
+			return
+		}
+		time.Sleep(keepaliveInterval)
+	}
+}
+
+// ReleaseURL is the file that exists once a version can be installed.
+func ReleaseURL(version string) string {
+	return fmt.Sprintf("https://github.com/%s/releases/download/v%s/checksums.txt", releaseRepo, version)
+}
+
+type remote struct {
+	client         *ssh.Client
+	root           string
+	sudo           bool
+	stdout, stderr io.Writer
+}
+
+// exec runs a shell script on the machine. Cancelling ctx closes the connection.
+func (r *remote) exec(ctx context.Context, script string, stdin io.Reader, stdout io.Writer) error {
+	session, err := r.client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	defer context.AfterFunc(ctx, func() { r.client.Close() })()
+	session.Stdin = stdin
+	session.Stdout = stdout
+	session.Stderr = r.stderr
+	command := "sh -c " + quote("set -e; umask 077; "+script)
+	if r.sudo {
+		command = "sudo " + command
+	}
+	return session.Run(command)
+}
+
+func (r *remote) upload(ctx context.Context, o Options) error {
+	pr, pw := io.Pipe()
+	written := make(chan error, 1)
+	go func() {
+		err := writeUpload(ctx, pw, o)
+		pw.CloseWithError(err)
+		written <- err
+	}()
+	err := r.exec(ctx, fmt.Sprintf("mkdir -p %[1]s; cd %[1]s; tar xzf -; mkdir -p home tmp artifacts repo", quote(r.root)), pr, r.stdout)
+	pr.CloseWithError(errors.New("upload stopped"))
+	// The writer's own failure is the cause when both sides report one.
+	if werr := <-written; werr != nil && err == nil {
+		return werr
+	} else if err != nil {
+		return errors.Join(err, werr)
+	}
+	if o.RunnerPath != "" {
+		return nil
+	}
+	return r.exec(ctx, fmt.Sprintf(
+		"cd %s; curl -fsSL -o install.sh https://raw.githubusercontent.com/%s/v%[3]s/install.sh; sh install.sh -b . v%[3]s",
+		quote(r.root), releaseRepo, o.Version), nil, r.stdout)
+}
+
+func writeUpload(ctx context.Context, w io.Writer, o Options) error {
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	for name, body := range o.Files {
+		if err := writeFile(tw, name, 0o600, int64(len(body)), bytes.NewReader(body)); err != nil {
+			return err
+		}
+	}
+	if o.RunnerPath != "" {
+		f, err := os.Open(o.RunnerPath)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if err := writeFile(tw, runnerName, 0o755, info.Size(), f); err != nil {
+			return err
+		}
+	}
+	if err := writeRepo(ctx, tw, o.Workdir, !o.NoGitIgnore); err != nil {
+		return err
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}
+
+func writeFile(tw *tar.Writer, name string, mode, size int64, body io.Reader) error {
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: size, ModTime: time.Now()}); err != nil {
+		return err
+	}
+	_, err := io.Copy(tw, body)
+	return err
+}
+
+func writeRepo(ctx context.Context, tw *tar.Writer, workdir string, useGitIgnore bool) error {
+	// CollectFiles expects "<prefix>/." for the root, and cuts the prefix off every path.
+	prefix := strings.TrimSuffix(workdir, string(filepath.Separator)) + string(filepath.Separator)
+	var ignorer gitignore.Matcher
+	if useGitIgnore {
+		patterns, err := gitignore.ReadPatterns(polyfill.New(osfs.New(workdir)), nil)
+		if err != nil {
+			return fmt.Errorf("read .gitignore: %w", err)
+		}
+		ignorer = gitignore.NewMatcher(patterns)
+	}
+	fc := &filecollector.FileCollector{
+		Fs:        &filecollector.DefaultFs{},
+		Ignorer:   ignorer,
+		SrcPath:   workdir,
+		SrcPrefix: prefix,
+		Handler:   &filecollector.TarCollector{TarWriter: tw, DstDir: "repo"},
+	}
+	return filepath.Walk(prefix+".", fc.CollectFiles(ctx, []string{}))
+}
+
+func (r *remote) run(ctx context.Context, args []string) error {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = quote(arg)
+	}
+	script := `export TMPDIR="$PWD/tmp"; `
+	if r.sudo {
+		// root's home is read-only on Container-Optimized OS.
+		script += `export HOME="$PWD/home"; `
+	}
+	return r.exec(ctx, fmt.Sprintf("cd %s; umask 022; %sexec ./%s %s", quote(r.root), script, runnerName, strings.Join(quoted, " ")), nil, r.stdout)
+}
+
+func (r *remote) fetchArtifacts(ctx context.Context, dst string) (int, error) {
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := r.exec(ctx, fmt.Sprintf("tar czf - -C %s .", quote(path.Join(r.root, "artifacts"))), nil, pw)
+		pw.CloseWithError(err)
+		done <- err
+	}()
+	n, err := extract(pr, dst)
+	pr.CloseWithError(errors.New("extraction stopped"))
+	return n, errors.Join(err, <-done)
+}
+
+// extract writes regular files only. CopyCollector refuses paths outside dst,
+// because workflow code controls the names in the archive.
+func extract(r io.Reader, dst string) (int, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return 0, err
+	}
+	out := &filecollector.CopyCollector{DstDir: dst}
+	tr := tar.NewReader(gz)
+	n := 0
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			// Drain the padding so the sender does not block on a closed pipe.
+			_, err := io.Copy(io.Discard, r)
+			return n, err
+		}
+		if err != nil {
+			return n, err
+		}
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+		if err := out.WriteFile(path.Clean(header.Name), header.FileInfo(), "", tr); err != nil {
+			return n, err
+		}
+		n++
+	}
+}
+
+func quote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

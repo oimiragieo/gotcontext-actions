@@ -14,6 +14,7 @@ import (
 	"github.com/go-git/go-billy/v5/memfs"
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/storage/filesystem"
@@ -240,4 +241,34 @@ func TestSymlinks(t *testing.T) {
 	assert.Equal(t, "test.env", files["test.env"].Name)
 	assert.Equal(t, ".env", files["test.env"].Linkname)
 	assert.ErrorIs(t, err, io.EOF, "tar must be read cleanly to EOF")
+}
+
+func TestExecutableBitComesFromGitWhenTheFileSystemHasNone(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := git.PlainInit(dir, false)
+	assert.NoError(t, err)
+	for _, name := range []string{"run.sh", "data.txt"} {
+		assert.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600))
+	}
+	assert.NoError(t, repo.Storer.SetIndex(&index.Index{Version: 2, Entries: []*index.Entry{
+		{Name: "run.sh", Mode: filemode.Executable},
+		{Name: "data.txt", Mode: filemode.Regular},
+	}}))
+	modes := map[string]os.FileMode{}
+	fc := &FileCollector{
+		Fs:        &DefaultFs{},
+		SrcPath:   dir,
+		SrcPrefix: dir + string(filepath.Separator),
+		Handler:   modeRecorder(modes),
+	}
+	assert.NoError(t, filepath.Walk(dir+string(filepath.Separator)+".", fc.CollectFiles(context.Background(), nil)))
+	assert.NotZero(t, modes["run.sh"]&0o111)
+	assert.Zero(t, modes["data.txt"]&0o111)
+}
+
+type modeRecorder map[string]os.FileMode
+
+func (m modeRecorder) WriteFile(path string, fi os.FileInfo, _ string, _ io.Reader) error {
+	m[path] = fi.Mode()
+	return nil
 }

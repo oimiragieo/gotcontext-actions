@@ -106,6 +106,12 @@ func (cc *CopyCollector) WriteFile(fpath string, fi fs.FileInfo, linkName string
 	return root.Chmod(rel, fi.Mode().Perm())
 }
 
+// executable restores the mode recorded in git, which Windows file systems
+// cannot represent. Without it scripts fail with "permission denied" on Linux.
+type executable struct{ fs.FileInfo }
+
+func (e executable) Mode() fs.FileMode { return e.FileInfo.Mode() | 0o111 }
+
 type FileCollector struct {
 	Ignorer   gitignore.Matcher
 	SrcPath   string
@@ -195,6 +201,9 @@ func (fc *FileCollector) CollectFiles(ctx context.Context, submodulePath []strin
 				return err
 			}
 			return filepath.SkipDir
+		}
+		if err == nil && entry.Mode == filemode.Executable && fi.Mode()&0o111 == 0 {
+			fi = executable{fi}
 		}
 		path := filepath.ToSlash(sansPrefix)
 
