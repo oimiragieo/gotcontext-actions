@@ -37,3 +37,6 @@ unit-tests.xml
 report/
 
 .tensor-grep/
+
+# Written by the runner when a local action has no definition yet.
+internal/runner/testdata/**/trampoline.js

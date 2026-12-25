@@ -91,6 +91,10 @@ func (sal *stepActionLocal) pre() common.Executor {
 			if err != nil && isActionDefinitionMissing(err) {
 				return nil
 			}
+			// A fallback chosen before checkout copied the action is not final; main reads it again.
+			if sal.action != nil && sal.action.Name == "(Synthetic)" {
+				sal.action = nil
+			}
 			return err
 		},
 		runStepExecutor(sal, stepStagePre, runPreStep(sal)).If(hasPreStep(sal)).If(shouldRunPreStep(sal)))
