@@ -10,7 +10,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -30,8 +29,6 @@ var (
 	// ssh.github.com is GitHub's SSH-over-HTTPS-port host
 	// (ssh://git@ssh.github.com:443/owner/repo.git).
 	githubSSHRegex = gitHostSSHRegex("github.com", "ssh.github.com")
-
-	cloneLock sync.Mutex
 
 	ErrShortRef = errors.New("short SHA references are not supported")
 	ErrNoRepo   = errors.New("unable to find git repo")
@@ -337,8 +334,11 @@ func NewGitCloneExecutor(input NewGitCloneExecutorInput) common.Executor {
 		logger.Infof("  \u2601  git clone '%s' # ref=%s", input.URL, input.Ref)
 		logger.Debugf("  cloning %s to %s", input.URL, input.Dir)
 
-		cloneLock.Lock()
-		defer cloneLock.Unlock()
+		unlock, err := LockCheckout(ctx, input.Dir)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 
 		refName := plumbing.ReferenceName(fmt.Sprintf("refs/heads/%s", input.Ref))
 		r, err := CloneIfRequired(ctx, refName, input, logger)
@@ -352,7 +352,7 @@ func NewGitCloneExecutor(input NewGitCloneExecutorInput) common.Executor {
 		fetchOptions, pullOptions := gitOptions(input.Token)
 
 		if !isOfflineMode {
-			err = r.Fetch(&fetchOptions)
+			err = r.FetchContext(ctx, &fetchOptions)
 			if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 				return err
 			}
@@ -416,9 +416,15 @@ func NewGitCloneExecutor(input NewGitCloneExecutorInput) common.Executor {
 			}
 		}
 		if !isOfflineMode {
-			if err = w.Pull(&pullOptions); err != nil && err != git.NoErrAlreadyUpToDate {
+			if err = w.PullContext(ctx, &pullOptions); err != nil && err != git.NoErrAlreadyUpToDate {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				logger.Debugf("Unable to pull %s: %v", refName, err)
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		logger.Debugf("Cloned %s to %s", input.URL, input.Dir)
 
