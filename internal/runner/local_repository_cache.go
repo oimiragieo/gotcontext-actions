@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
 	"github.com/oimiragieo/gotcontext-actions/internal/filecollector"
@@ -19,7 +20,17 @@ import (
 type LocalRepositoryCache struct {
 	Parent            ActionCache
 	LocalRepositories map[string]string
+	mu                sync.RWMutex
 	CacheDirCache     map[string]string
+}
+
+func (l *LocalRepositoryCache) remember(key, dest string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.CacheDirCache == nil {
+		l.CacheDirCache = make(map[string]string)
+	}
+	l.CacheDirCache[key] = dest
 }
 
 func (l *LocalRepositoryCache) Fetch(ctx context.Context, cacheDir, url, ref, token string) (string, error) {
@@ -27,13 +38,13 @@ func (l *LocalRepositoryCache) Fetch(ctx context.Context, cacheDir, url, ref, to
 	logger.Debugf("LocalRepositoryCache fetch %s with ref %s", url, ref)
 	if dest, ok := l.LocalRepositories[fmt.Sprintf("%s@%s", url, ref)]; ok {
 		logger.Infof("LocalRepositoryCache matched %s with ref %s to %s", url, ref, dest)
-		l.CacheDirCache[fmt.Sprintf("%s@%s", cacheDir, ref)] = dest
+		l.remember(fmt.Sprintf("%s@%s", cacheDir, ref), dest)
 		return ref, nil
 	}
 	if purl, err := goURL.Parse(url); err == nil {
 		if dest, ok := l.LocalRepositories[fmt.Sprintf("%s@%s", strings.TrimPrefix(purl.Path, "/"), ref)]; ok {
 			logger.Infof("LocalRepositoryCache matched %s with ref %s to %s", url, ref, dest)
-			l.CacheDirCache[fmt.Sprintf("%s@%s", cacheDir, ref)] = dest
+			l.remember(fmt.Sprintf("%s@%s", cacheDir, ref), dest)
 			return ref, nil
 		}
 	}
@@ -44,7 +55,10 @@ func (l *LocalRepositoryCache) Fetch(ctx context.Context, cacheDir, url, ref, to
 func (l *LocalRepositoryCache) GetTarArchive(ctx context.Context, cacheDir, sha, includePrefix string) (io.ReadCloser, error) {
 	logger := common.Logger(ctx)
 	// sha is mapped to ref in fetch if there is a local override
-	if dest, ok := l.CacheDirCache[fmt.Sprintf("%s@%s", cacheDir, sha)]; ok {
+	l.mu.RLock()
+	dest, ok := l.CacheDirCache[fmt.Sprintf("%s@%s", cacheDir, sha)]
+	l.mu.RUnlock()
+	if ok {
 		logger.Infof("LocalRepositoryCache read cachedir %s with ref %s and subpath '%s' from %s", cacheDir, sha, includePrefix, dest)
 		if includePrefix != "" && !filepath.IsLocal(filepath.FromSlash(includePrefix)) {
 			return nil, fmt.Errorf("refusing to read %q outside of %q", includePrefix, dest)

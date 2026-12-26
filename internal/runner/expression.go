@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"reflect"
 	"regexp"
@@ -576,7 +577,8 @@ func getWorkflowSecrets(ctx context.Context, rc *RunContext) map[string]string {
 		secrets := job.Secrets()
 
 		if secrets == nil && job.InheritSecrets() {
-			secrets = rc.caller.runContext.Config.Secrets
+			// Inherited values are already resolved and belong to the caller.
+			return mergeEnvironmentSecrets(rc.caller.runContext, maps.Clone(rc.caller.runContext.Config.Secrets))
 		}
 
 		if secrets == nil {
