@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/julienschmidt/httprouter"
@@ -223,6 +224,7 @@ func uploads(router *httprouter.Router, baseDir string, fsys WriteFS) {
 		}
 	})
 
+	var locks [64]sync.Mutex
 	router.PUT("/upload/:runId", func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
 		itemPath := req.URL.Query().Get("itemPath")
 		runID := params.ByName("runId")
@@ -241,31 +243,30 @@ func uploads(router *httprouter.Router, baseDir string, fsys WriteFS) {
 			return
 		}
 
-		file, err := func() (WritableFile, error) {
-			contentRange := req.Header.Get("Content-Range")
-			if contentRange != "" && !strings.HasPrefix(contentRange, "bytes 0-") {
-				return fsys.OpenAppendable(safePath)
+		lock := &locks[artifactNameToID(strings.ToLower(safePath))%int64(len(locks))]
+		lock.Lock()
+		defer lock.Unlock()
+		var err error
+		if disk, ok := fsys.(diskStorage); ok {
+			err = writeLegacy(disk, safePath, req.Header.Get("Content-Range"), req.Body)
+		} else if req.Header.Get("Content-Range") != "" {
+			http.Error(w, "range storage unavailable", http.StatusNotImplemented)
+			return
+		} else {
+			var file WritableFile
+			file, err = fsys.OpenWritable(safePath)
+			if err == nil {
+				_, err = io.Copy(file, req.Body)
+				err = errors.Join(err, file.Close())
 			}
-			return fsys.OpenWritable(safePath)
-		}()
-
+		}
+		if errors.Is(err, fs.ErrInvalid) {
+			http.Error(w, "invalid upload range", http.StatusBadRequest)
+			return
+		}
 		if err != nil {
-			panic(err)
-		}
-		defer file.Close()
-
-		writer, ok := file.(io.Writer)
-		if !ok {
-			panic(errors.New("File is not writable"))
-		}
-
-		if req.Body == nil {
-			panic(errors.New("No body given"))
-		}
-
-		_, err = io.Copy(writer, req.Body)
-		if err != nil {
-			panic(err)
+			storageError(w, err)
+			return
 		}
 
 		json, err := json.Marshal(ResponseMessage{

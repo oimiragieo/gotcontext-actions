@@ -16,10 +16,7 @@ import (
 // The upload directory stays outside the run until every check succeeds.
 // Keep the published layout unchanged for archives from previous releases.
 func (r *artifactV4Routes) withUpload(ctx *ArtifactContext, path string, op func(*os.Root, string, string) error) bool {
-	disk, ok := r.fs.(interface {
-		open() (*os.Root, error)
-		rel(string) (string, error)
-	})
+	disk, ok := r.fs.(diskStorage)
 	if !ok {
 		ctx.Error(http.StatusNotImplemented)
 		return false
