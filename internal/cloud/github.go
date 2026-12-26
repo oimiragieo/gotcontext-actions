@@ -58,11 +58,12 @@ export ACTIONS_RUNNER_HOOK_JOB_STARTED="$PWD/job-started.sh"
 
 // gcpRunnerScript runs GitHub's runner in its image. The runner directory has
 // the same path on the host, so that job and service containers, which the
-// host's Docker starts, can mount it.
+// host's Docker starts, can mount it. It shares the host's network: the runner
+// publishes the ports of a job's services on the host, and steps reach them at localhost.
 const gcpRunnerScript = `mkdir -p r; cd r
 ` + githubHook + `export HOME="$PWD" ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
 rm ../jitconfig
-exec docker run --quiet --rm --user root -e RUNNER_ALLOW_RUNASROOT=1 -e ACTIONS_RUNNER_INPUT_JITCONFIG \
+exec docker run --quiet --rm --network host --user root -e RUNNER_ALLOW_RUNASROOT=1 -e ACTIONS_RUNNER_INPUT_JITCONFIG \
   -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false -e ACTIONS_RUNNER_HOOK_JOB_STARTED \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" ` + RunnerImage + ` \
   sh -c 'cp -a /home/runner/. . && exec ./run.sh'`
