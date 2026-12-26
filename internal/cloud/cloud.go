@@ -109,7 +109,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 }
 
-func runOnce(ctx context.Context, o Options) (err error) {
+func validateRunOptions(o Options) error {
 	if o.Machine.MaxDuration < minDuration {
 		return fmt.Errorf("the maximum cloud duration must be at least %s, got %s", minDuration, o.Machine.MaxDuration)
 	}
@@ -120,6 +120,13 @@ func runOnce(ctx context.Context, o Options) (err error) {
 		if _, err := common.ParseRunID(o.RunID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func runOnce(ctx context.Context, o Options) (err error) {
+	if err := validateRunOptions(o); err != nil {
+		return err
 	}
 	logger := common.Logger(ctx)
 
