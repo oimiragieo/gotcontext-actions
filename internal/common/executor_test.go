@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -131,7 +132,7 @@ func TestNewParallelExecutorFailed(t *testing.T) {
 	})
 	err := NewParallelExecutor(1, errorWorkflow)(ctx)
 	assert.Equal(1, count)
-	assert.ErrorIs(context.Canceled, err)
+	assert.ErrorIs(err, context.Canceled)
 }
 
 func TestNewParallelExecutorCanceled(t *testing.T) {
@@ -153,7 +154,28 @@ func TestNewParallelExecutorCanceled(t *testing.T) {
 	})
 	err := NewParallelExecutor(3, errorWorkflow, successWorkflow, successWorkflow)(ctx)
 	assert.Equal(int32(3), count.Load())
-	assert.Error(errExpected, err)
+	assert.ErrorIs(err, errExpected)
+	assert.ErrorIs(err, context.Canceled)
+}
+
+func TestParallelCancellationRetainsFailures(t *testing.T) {
+	want := fmt.Errorf("write failed")
+	for _, makeExecutor := range []func(int, ...Executor) Executor{NewParallelExecutor, NewParallelFailFastExecutor} {
+		ctx, cancel := context.WithCancel(t.Context())
+		err := makeExecutor(1, func(context.Context) error {
+			cancel()
+			return want
+		})(ctx)
+		assert.ErrorIs(t, err, want)
+		assert.ErrorIs(t, err, context.Canceled)
+	}
+	// Serial dispatch makes the ordering deterministic without timers.
+	err := NewParallelExecutor(1, NewErrorExecutor(context.Canceled), NewErrorExecutor(want))(t.Context())
+	assert.ErrorIs(t, err, want)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.True(t, IsOnlyCancellation(errors.Join(fmt.Errorf("canceled: %w", context.Canceled))))
+	assert.False(t, IsOnlyCancellation(errors.Join(context.Canceled, want)))
+	assert.Equal(t, context.Canceled, NewParallelExecutor(1, NewErrorExecutor(context.Canceled))(t.Context()))
 }
 
 func TestNewParallelFailFastExecutor(t *testing.T) {

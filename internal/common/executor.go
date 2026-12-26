@@ -94,6 +94,24 @@ func NewErrorExecutor(err error) Executor {
 	}
 }
 
+// IsOnlyCancellation accepts wrapped cancellation but never hides a joined failure.
+func IsOnlyCancellation(err error) bool {
+	for cause := err; cause != nil; {
+		if cause == context.Canceled {
+			return true
+		}
+		if joined, ok := cause.(interface{ Unwrap() []error }); ok {
+			if len(joined.Unwrap()) != 1 {
+				return false
+			}
+			cause = joined.Unwrap()[0]
+		} else {
+			cause = errors.Unwrap(cause)
+		}
+	}
+	return false
+}
+
 // NewParallelExecutor creates a new executor from a parallel of other executors
 func NewParallelExecutor(parallel int, executors ...Executor) Executor {
 	return newParallelExecutor(parallel, false, executors...)
@@ -110,7 +128,7 @@ func newParallelExecutor(parallel int, failFast bool, executors ...Executor) Exe
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var mu sync.Mutex
-		var firstErr, warning error
+		var firstErr, canceled, warning error
 		var next int
 		var wg sync.WaitGroup
 		for range min(max(1, parallel), len(executors)) {
@@ -130,8 +148,15 @@ func newParallelExecutor(parallel int, failFast bool, executors ...Executor) Exe
 							if warning == nil {
 								warning = err
 							}
-						} else if firstErr == nil {
-							firstErr = err
+						} else {
+							// Siblings canceled by fail-fast must not wrap the original sentinel.
+							if IsOnlyCancellation(err) {
+								if canceled == nil && (!failFast || firstErr == nil) {
+									canceled = err
+								}
+							} else if firstErr == nil {
+								firstErr = err
+							}
 							if failFast {
 								cancel()
 							}
@@ -143,10 +168,16 @@ func newParallelExecutor(parallel int, failFast bool, executors ...Executor) Exe
 		}
 		wg.Wait()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			canceled = ctx.Err()
 		}
 		if firstErr != nil {
+			if canceled != nil && !errors.Is(firstErr, canceled) {
+				return errors.Join(firstErr, canceled)
+			}
 			return firstErr
+		}
+		if canceled != nil {
+			return canceled
 		}
 		return warning
 	}
