@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -305,75 +304,62 @@ func (s *Stage) GetJobIDs() []string {
 
 // Merge stages with existing stages in plan
 func (p *Plan) mergeStages(stages []*Stage) {
-	newStages := make([]*Stage, int(math.Max(float64(len(p.Stages)), float64(len(stages)))))
-	for i := 0; i < len(newStages); i++ {
-		newStages[i] = new(Stage)
-		if i >= len(p.Stages) {
-			newStages[i].Runs = append(newStages[i].Runs, stages[i].Runs...)
-		} else if i >= len(stages) {
-			newStages[i].Runs = append(newStages[i].Runs, p.Stages[i].Runs...)
+	for i, stage := range stages {
+		if i == len(p.Stages) {
+			p.Stages = append(p.Stages, stage)
 		} else {
-			newStages[i].Runs = append(newStages[i].Runs, p.Stages[i].Runs...)
-			newStages[i].Runs = append(newStages[i].Runs, stages[i].Runs...)
+			p.Stages[i].Runs = append(p.Stages[i].Runs, stage.Runs...)
 		}
 	}
-	p.Stages = newStages
 }
 
 func createStages(w *Workflow, jobIDs ...string) ([]*Stage, error) {
-	// first, build a list of all the necessary jobs to run, and their dependencies
-	jobDependencies := make(map[string][]string)
+	// Walk only the requested jobs and their ancestors. A job requested by
+	// name may belong to a different workflow, but a missing need is an error.
+	remaining := make(map[string]int)
+	dependents := make(map[string][]string)
+	var ready []string
 	for len(jobIDs) > 0 {
-		newJobIDs := make([]string, 0)
-		for _, jID := range jobIDs {
-			// make sure we haven't visited this job yet
-			if _, ok := jobDependencies[jID]; !ok {
-				if job := w.GetJob(jID); job != nil {
-					jobDependencies[jID] = job.Needs()
-					newJobIDs = append(newJobIDs, job.Needs()...)
-				}
-			}
+		id := jobIDs[0]
+		jobIDs = jobIDs[1:]
+		if _, seen := remaining[id]; seen {
+			continue
 		}
-		jobIDs = newJobIDs
+		job := w.GetJob(id)
+		if job == nil {
+			continue
+		}
+		needs := job.Needs()
+		remaining[id] = len(needs)
+		if len(needs) == 0 {
+			ready = append(ready, id)
+		}
+		for _, need := range needs {
+			dependents[need] = append(dependents[need], id)
+		}
+		jobIDs = append(jobIDs, needs...)
 	}
 
-	// next, build an execution graph
-	stages := make([]*Stage, 0)
-	for len(jobDependencies) > 0 {
-		stage := new(Stage)
-		for jID, jDeps := range jobDependencies {
-			// make sure all deps are in the graph already
-			if listInStages(jDeps, stages...) {
-				stage.Runs = append(stage.Runs, &Run{
-					Workflow: w,
-					JobID:    jID,
-				})
-				delete(jobDependencies, jID)
+	var stages []*Stage
+	for len(ready) > 0 {
+		slices.Sort(ready)
+		stage := &Stage{Runs: make([]*Run, 0, len(ready))}
+		var next []string
+		for _, id := range ready {
+			stage.Runs = append(stage.Runs, &Run{Workflow: w, JobID: id})
+			delete(remaining, id)
+			for _, dependent := range dependents[id] {
+				remaining[dependent]--
+				if remaining[dependent] == 0 {
+					next = append(next, dependent)
+				}
 			}
-		}
-		if len(stage.Runs) == 0 {
-			return nil, fmt.Errorf("unable to build dependency graph for %s (%s)", w.Name, w.File)
 		}
 		stages = append(stages, stage)
+		ready = next
 	}
-
+	if len(remaining) != 0 {
+		return nil, fmt.Errorf("unable to build dependency graph for %s (%s)", w.Name, w.File)
+	}
 	return stages, nil
-}
-
-// return true iff all strings in srcList exist in at least one of the stages
-func listInStages(srcList []string, stages ...*Stage) bool {
-	for _, src := range srcList {
-		found := false
-		for _, stage := range stages {
-			for _, search := range stage.GetJobIDs() {
-				if src == search {
-					found = true
-				}
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
 }

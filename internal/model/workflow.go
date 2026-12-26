@@ -651,23 +651,22 @@ func ReadWorkflow(in io.Reader, strict bool) (*Workflow, error) {
 
 // GetJob will get a job by name in the workflow
 func (w *Workflow) GetJob(jobID string) *Job {
-	for id, j := range w.Jobs {
-		if jobID == id {
-			if j.Name == "" {
-				j.Name = id
-			}
-			if j.If.Value == "" {
-				j.If.Value = "success()"
-			}
-			return j
-		}
+	j := w.Jobs[jobID]
+	if j == nil {
+		return nil
 	}
-	return nil
+	if j.Name == "" {
+		j.Name = jobID
+	}
+	if j.If.Value == "" {
+		j.If.Value = "success()"
+	}
+	return j
 }
 
 // GetJobIDs will get all the job names in the workflow
 func (w *Workflow) GetJobIDs() []string {
-	ids := make([]string, 0)
+	ids := make([]string, 0, len(w.Jobs))
 	for id := range w.Jobs {
 		ids = append(ids, id)
 	}
