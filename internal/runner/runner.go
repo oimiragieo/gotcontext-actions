@@ -153,7 +153,7 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 			return err
 		}
 	}
-	return wrapPlanWithConcurrency(runner.config.GetConcurrentJobs(), runPlan)
+	return withSummaryFile(runner.config.StepSummaryFile, wrapPlanWithConcurrency(runner.config.GetConcurrentJobs(), runPlan))
 }
 
 // Workflows can share a concurrency group. Run independent stage chains
@@ -188,7 +188,7 @@ func (runner *runnerImpl) workflowPlans(plan *model.Plan) common.Executor {
 		}
 	}
 	var execs []common.Executor
-	for _, first := range order {
+	for workflowIndex, first := range order {
 		run := runner.stagePlan(plans[first.Workflow])
 		execs = append(execs, func(ctx context.Context) error {
 			if conc := first.Workflow.Concurrency; conc != nil {
@@ -200,7 +200,7 @@ func (runner *runnerImpl) workflowPlans(plan *model.Plan) common.Executor {
 				}
 				ctx = ctx2
 			}
-			return run(ctx)
+			return run(summaryPosition(ctx, workflowIndex))
 		})
 	}
 	return common.NewParallelExecutor(runner.config.GetConcurrentJobs(), execs...)
@@ -213,10 +213,11 @@ func (runner *runnerImpl) stagePlan(plan *model.Plan) common.Executor {
 
 	for i := range plan.Stages {
 		stage := plan.Stages[i]
+		stageIndex := i
 		stagePipeline = append(stagePipeline, func(ctx context.Context) error {
 			pipeline := make([]common.Executor, 0)
 			var publish []func()
-			for _, run := range stage.Runs {
+			for jobIndex, run := range stage.Runs {
 				log.Debugf("Stages Runs: %v", stage.Runs)
 				stageExecutor := make([]common.Executor, 0)
 				job := run.Job()
@@ -305,6 +306,7 @@ func (runner *runnerImpl) stagePlan(plan *model.Plan) common.Executor {
 						maxJobNameLen = len(rc.String())
 					}
 					stageExecutor = append(stageExecutor, func(ctx context.Context) error {
+						ctx = summaryPosition(ctx, stageIndex, jobIndex, i)
 						jobName := fmt.Sprintf("%-*s", maxJobNameLen, rc.String())
 						executor, err := rc.Executor()
 

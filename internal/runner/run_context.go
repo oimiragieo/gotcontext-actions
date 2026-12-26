@@ -59,6 +59,7 @@ type RunContext struct {
 	Cancelled           bool
 	nodeToolFullPath    string
 	stepSummaries       map[string]string
+	summaryOrder        []string
 }
 
 func (rc *RunContext) AddMask(mask string) {

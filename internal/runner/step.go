@@ -80,6 +80,9 @@ func processRunnerSummaryCommand(ctx context.Context, fileName string, rc *RunCo
 	if rc.stepSummaries == nil {
 		rc.stepSummaries = map[string]string{}
 	}
+	if _, seen := rc.stepSummaries[rc.CurrentStep]; !seen {
+		rc.summaryOrder = append(rc.summaryOrder, rc.CurrentStep)
+	}
 	rc.stepSummaries[rc.CurrentStep] = body
 	common.Logger(ctx).WithFields(logrus.Fields{"command": "summary", "content": body}).Infof("  \U00002699  Summary - %s", body)
 	return nil

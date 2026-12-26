@@ -2,10 +2,15 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
@@ -240,6 +245,57 @@ func evaluateJobTimeout(ctx context.Context, rc *RunContext) (context.Context, c
 	return context.WithTimeout(ctx, time.Duration(minutes)*time.Minute)
 }
 
+type summaryBatch struct {
+	mu       sync.Mutex
+	sections map[string]string
+}
+type summaryBatchKey struct{}
+type summaryPathKey struct{}
+
+// Pass the declaration order through reusable workflow calls. A job may
+// finish before its predecessors without changing the final file order.
+func summaryPosition(ctx context.Context, indices ...int) context.Context {
+	if ctx.Value(summaryBatchKey{}) == nil {
+		return ctx
+	}
+	prefix, _ := ctx.Value(summaryPathKey{}).(string)
+	for _, i := range indices {
+		prefix += fmt.Sprintf("/%010d", i)
+	}
+	return context.WithValue(ctx, summaryPathKey{}, prefix)
+}
+
+func withSummaryFile(path string, run common.Executor) common.Executor {
+	return func(ctx context.Context) error {
+		if path == "" || ctx.Value(summaryBatchKey{}) != nil {
+			return run(ctx)
+		}
+		batch := &summaryBatch{sections: map[string]string{}}
+		err := run(context.WithValue(ctx, summaryBatchKey{}, batch))
+		var body strings.Builder
+		for _, key := range slices.Sorted(maps.Keys(batch.sections)) {
+			body.WriteString(batch.sections[key])
+		}
+		if writeErr := writeSummary(path, body.String()); writeErr != nil {
+			return errors.Join(err, fmt.Errorf("publish step summaries: %w", writeErr))
+		}
+		return err
+	}
+}
+
+func writeSummary(path, body string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".step-summary-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(body)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 func printStepSummaries(ctx context.Context, rc *RunContext) {
 	if rc == nil || len(rc.stepSummaries) == 0 {
 		return
@@ -247,7 +303,12 @@ func printStepSummaries(ctx context.Context, rc *RunContext) {
 	logger := common.Logger(ctx)
 	logger.Infof("---- Step summaries ----")
 	var aggregated strings.Builder
-	for stepID, body := range rc.stepSummaries {
+	ids := rc.summaryOrder
+	if len(ids) == 0 {
+		ids = slices.Sorted(maps.Keys(rc.stepSummaries))
+	}
+	for _, stepID := range ids {
+		body := rc.stepSummaries[stepID]
 		if strings.TrimSpace(body) == "" {
 			continue
 		}
@@ -259,7 +320,14 @@ func printStepSummaries(ctx context.Context, rc *RunContext) {
 		aggregated.WriteString("\n\n")
 	}
 	if rc.Config != nil && rc.Config.StepSummaryFile != "" && aggregated.Len() > 0 {
-		if err := os.WriteFile(rc.Config.StepSummaryFile, []byte(aggregated.String()), 0o600); err != nil {
+		if batch, ok := ctx.Value(summaryBatchKey{}).(*summaryBatch); ok {
+			key, _ := ctx.Value(summaryPathKey{}).(string)
+			batch.mu.Lock()
+			batch.sections[key] = "# " + rc.Name + "\n\n" + aggregated.String()
+			batch.mu.Unlock()
+			return
+		}
+		if err := writeSummary(rc.Config.StepSummaryFile, aggregated.String()); err != nil {
 			logger.Warningf("failed to write step summary file %s: %v", rc.Config.StepSummaryFile, err)
 		} else {
 			logger.Infof("Wrote step summaries to %s", rc.Config.StepSummaryFile)
