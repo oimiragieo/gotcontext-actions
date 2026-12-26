@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -243,11 +244,7 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 					})
 				}
 				publish = append(publish, func() { publishCells(job, cells) })
-				if failFast {
-					pipeline = append(pipeline, common.NewParallelFailFastExecutor(maxParallel, stageExecutor...))
-				} else {
-					pipeline = append(pipeline, common.NewParallelExecutor(maxParallel, stageExecutor...))
-				}
+				pipeline = append(pipeline, matrixExecutor(maxParallel, failFast, cells, stageExecutor))
 			}
 
 			log.Debugf("PlanExecutor concurrency: %d", runner.config.GetConcurrentJobs())
@@ -340,4 +337,32 @@ func (runner *runnerImpl) newRunContext(ctx context.Context, run *model.Run, mat
 	rc.Name = rc.ExprEval.Interpolate(ctx, run.String())
 
 	return rc
+}
+
+func matrixExecutor(parallel int, failFast bool, cells []*RunContext, executors []common.Executor) common.Executor {
+	if !failFast {
+		return common.NewParallelExecutor(parallel, executors...)
+	}
+	// A failed step records a job result instead of returning an executor
+	// error. Cancel siblings, but let later stages evaluate failure().
+	failed := errors.New("matrix cell failed")
+	for i, exec := range executors {
+		executors[i] = func(ctx context.Context) error {
+			if err := exec(ctx); err != nil {
+				return err
+			}
+			if cells[i].Run.Job().Result == "failure" {
+				return failed
+			}
+			return nil
+		}
+	}
+	run := common.NewParallelFailFastExecutor(parallel, executors...)
+	return func(ctx context.Context) error {
+		err := run(ctx)
+		if err == failed {
+			return nil
+		}
+		return err
+	}
 }
