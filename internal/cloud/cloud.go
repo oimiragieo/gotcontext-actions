@@ -31,6 +31,7 @@ const (
 
 var (
 	errStillBilling    = errors.New("A CLOUD MACHINE MAY STILL BE BILLING")
+	minDuration        = time.Minute
 	teardownRetryDelay = 5 * time.Second
 	runID              = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
@@ -96,8 +97,8 @@ func Run(ctx context.Context, o Options) error {
 }
 
 func runOnce(ctx context.Context, o Options) (err error) {
-	if o.Machine.MaxDuration < time.Minute {
-		return fmt.Errorf("the maximum cloud duration must be at least 1m, got %s", o.Machine.MaxDuration)
+	if o.Machine.MaxDuration < minDuration {
+		return fmt.Errorf("the maximum cloud duration must be at least %s, got %s", minDuration, o.Machine.MaxDuration)
 	}
 	if o.ArtifactDir != "" && !runID.MatchString(o.RunID) {
 		return fmt.Errorf("GITHUB_RUN_ID %q must consist of letters, digits, _ and - to fetch artifacts", o.RunID)
@@ -156,7 +157,11 @@ func runOnce(ctx context.Context, o Options) (err error) {
 	}
 	var exit *ssh.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {
-		return explain(ctx, runCtx, fmt.Errorf("%w: %w", ErrMachineLost, runErr))
+		if runCtx.Err() != nil {
+			// Cancelled or out of time. Not a lost machine, so it is not tried again.
+			return explain(ctx, runCtx, runErr)
+		}
+		return fmt.Errorf("%w: %w", ErrMachineLost, runErr)
 	}
 	if exit != nil {
 		runErr = fmt.Errorf("the workflow failed on the cloud machine (exit status %d)", exit.ExitStatus())

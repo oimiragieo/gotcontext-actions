@@ -262,7 +262,8 @@ func (r *remote) fetchArtifacts(ctx context.Context, runID, dst string) (int, er
 	return n, errors.Join(err, <-done)
 }
 
-// maxArtifactBytes limits what is unpacked, because workflow code controls the archive.
+// maxArtifactBytes limits both what is read and what is unpacked, because
+// workflow code controls the archive. A sparse file unpacks to far more than is read.
 var maxArtifactBytes int64 = 20 << 30
 
 type cappedReader struct {
@@ -287,6 +288,7 @@ func extract(r io.Reader, dst string) (int, error) {
 	}
 	out := &filecollector.CopyCollector{DstDir: dst}
 	tr := tar.NewReader(&cappedReader{r: gz, left: maxArtifactBytes})
+	left := maxArtifactBytes
 	n := 0
 	for {
 		header, err := tr.Next()
@@ -301,6 +303,10 @@ func extract(r io.Reader, dst string) (int, error) {
 		if header.Typeflag != tar.TypeReg {
 			continue
 		}
+		if header.Size < 0 || header.Size > left {
+			return n, fmt.Errorf("the artifacts are larger than %d bytes", maxArtifactBytes)
+		}
+		left -= header.Size
 		if err := out.WriteFile(path.Clean(header.Name), header.FileInfo(), "", tr); err != nil {
 			return n, err
 		}

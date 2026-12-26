@@ -3,6 +3,7 @@ package cloud
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -24,12 +25,13 @@ import (
 // fakeProvider serves "machines" from an SSH server in this process that runs
 // commands with the local shell.
 type fakeProvider struct {
-	t         *testing.T
-	root      string
-	createErr error
-	deleteErr error
-	wrongKey  bool
-	retries   int
+	t           *testing.T
+	root        string
+	createErr   error
+	deleteErr   error
+	wrongKey    bool
+	retries     int
+	maxDuration time.Duration
 
 	mu      sync.Mutex
 	created []string
@@ -162,7 +164,7 @@ func runOnFake(ctx context.Context, t *testing.T, p *fakeProvider, runner string
 	var out syncBuffer
 	err = Run(ctx, Options{
 		Provider:    p,
-		Machine:     Machine{MaxDuration: time.Minute},
+		Machine:     Machine{MaxDuration: cmp.Or(p.maxDuration, time.Minute)},
 		Workdir:     workdir,
 		Files:       map[string][]byte{"secrets.yml": []byte("TOKEN: s3cret\n")},
 		RunnerPath:  runnerPath,
@@ -244,6 +246,33 @@ func TestRunRetriesAfterALostMachine(t *testing.T) {
 	assert.Contains(t, out, "second-try")
 	assert.Len(t, p.created, 2)
 	assert.Equal(t, p.created, p.deleted)
+}
+
+func TestRunDoesNotRetryAtItsTimeLimit(t *testing.T) {
+	minDuration = time.Second
+	defer func() { minDuration = time.Minute }()
+	p := &fakeProvider{retries: 2, maxDuration: 2 * time.Second}
+	_, _, err := runOnFake(context.Background(), t, p, "exec sleep 20")
+	require.ErrorContains(t, err, "maximum duration")
+	assert.Len(t, p.created, 1, "a run that used up its time must not get another machine")
+	assert.Equal(t, p.created, p.deleted)
+}
+
+func TestExtractRefusesSparseArtifacts(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	// The header claims more than is allowed; a sparse file needs no data to back that up.
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "sparse", Mode: 0o600, Size: 4096, Typeflag: tar.TypeReg}))
+	_ = tw.Flush()
+	require.NoError(t, gz.Close())
+	old := maxArtifactBytes
+	maxArtifactBytes = 1024
+	defer func() { maxArtifactBytes = old }()
+	dst := t.TempDir()
+	_, err := extract(&buf, dst)
+	require.ErrorContains(t, err, "larger than")
+	assert.NoFileExists(t, filepath.Join(dst, "sparse"))
 }
 
 func TestExtractRefusesLargeArtifacts(t *testing.T) {
