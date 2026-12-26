@@ -68,12 +68,13 @@ func (c *ConcurrencyController) Acquire(ctx context.Context, group string, cance
 			}
 			g.pending = nil
 		}
-		if cancelInProgress {
-			g.active.cancel()
-		}
 		if len(g.pending) >= 100 {
 			cancel()
 		} else {
+			// Only an admitted replacement may interrupt the active holder.
+			if cancelInProgress {
+				g.active.cancel()
+			}
 			g.pending = append(g.pending, h)
 		}
 	}

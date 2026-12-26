@@ -12,7 +12,7 @@ func TestConcurrencyPending(t *testing.T) {
 		t.Run(queue, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cc := NewConcurrencyController()
-				_, release := cc.Acquire(t.Context(), "DEPLOY", false, queue)
+				held, release := cc.Acquire(t.Context(), "DEPLOY", false, queue)
 				defer release()
 				n := 2
 				if queue == "max" {
@@ -21,7 +21,7 @@ func TestConcurrencyPending(t *testing.T) {
 				results := make(chan int, n)
 				for i := 1; i <= n; i++ {
 					go func() {
-						ctx, done := cc.Acquire(t.Context(), "deploy", false, queue)
+						ctx, done := cc.Acquire(t.Context(), "deploy", i == 101, queue)
 						defer done()
 						if ctx.Err() != nil {
 							results <- -i
@@ -40,6 +40,7 @@ func TestConcurrencyPending(t *testing.T) {
 					require.Equal(t, -1, <-results)
 				} else {
 					require.Equal(t, -101, <-results)
+					require.NoError(t, held.Err(), "overflow must not cancel the active holder")
 				}
 				release()
 				synctest.Wait()
