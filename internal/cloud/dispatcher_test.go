@@ -1,8 +1,12 @@
 package cloud
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	"github.com/sirupsen/logrus"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,7 +54,12 @@ func TestServeReportsFailedTeardownOnCancel(t *testing.T) {
 	defer s.Close()
 	g := GitHubRunner{Repo: "o/r", Kind: GCP, MaxMachines: 1, NewProvider: func() Provider { return p },
 		Machine: Machine{MaxDuration: time.Minute}, url: s.URL, StateFile: filepath.Join(t.TempDir(), "machines")}
-	err := g.Serve(ctx)
+	var buf bytes.Buffer
+	logger := logrus.New()
+	logger.SetOutput(&buf)
+	logger.SetLevel(logrus.DebugLevel)
+	logger.SetFormatter(&logrus.JSONFormatter{})
+	err := g.Serve(common.WithLogger(ctx, logger))
 	require.NotEmpty(t, p.name)
 	require.ErrorIs(t, err, errStillBilling)
 	require.ErrorContains(t, err, p.name)
@@ -60,6 +69,34 @@ func TestServeReportsFailedTeardownOnCancel(t *testing.T) {
 	names, err := state.tracked()
 	require.NoError(t, err)
 	require.Contains(t, names, p.name)
+	events := map[string]int{}
+	for _, line := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
+		var e map[string]any
+		require.NoError(t, json.Unmarshal(line, &e))
+		event, ok := e["event"].(string)
+		if !ok {
+			continue
+		}
+		events[event]++
+		require.Equal(t, "o/r", e["repo"])
+		require.Equal(t, GCP, e["provider"])
+		switch event {
+		case "cloud_machine_start", "cloud_machine_finish":
+			require.Equal(t, p.name, e["machine"])
+			require.Equal(t, float64(10), e["job_id"])
+			require.Equal(t, float64(1), e["attempt"])
+			if event == "cloud_machine_finish" {
+				require.Equal(t, "teardown_failed", e["outcome"])
+				require.Contains(t, e, "duration_ms")
+			}
+		case "cloud_queue":
+			require.Equal(t, float64(1), e["queued"])
+			require.Contains(t, e, "active")
+		}
+	}
+	require.Equal(t, 1, events["cloud_machine_start"])
+	require.Equal(t, 1, events["cloud_machine_finish"])
+	require.Positive(t, events["cloud_queue"])
 }
 
 func TestServeRequiresWritableRecoveryState(t *testing.T) {

@@ -9,12 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
 )
@@ -128,10 +129,12 @@ type GitHubRunner struct {
 }
 
 type githubJob struct {
-	ID     int64    `json:"id"`
-	Name   string   `json:"name"`
-	Status string   `json:"status"`
-	Labels []string `json:"labels"`
+	RunID     int64     `json:"run_id"`
+	CreatedAt time.Time `json:"created_at"`
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	Labels    []string  `json:"labels"`
 }
 
 // Labels are the runs-on labels a job needs to be picked up.
@@ -177,7 +180,7 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	logger := common.Logger(ctx)
+	logger := common.Logger(ctx).WithFields(logrus.Fields{"repo": g.Repo, "provider": g.Kind})
 	var cleanupErr error
 	state, err := g.openState()
 	if err != nil {
@@ -188,6 +191,7 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 	if err != nil {
 		return fmt.Errorf("read dispatcher state: %w", err)
 	}
+	logger.WithFields(logrus.Fields{"event": "cloud_recovery", "outstanding": len(names)}).Info("Dispatcher recovery")
 	for _, name := range names {
 		logger.Warnf("Deleting cloud machine %s, which an earlier run of this command left behind", name)
 		if err := g.NewProvider().Delete(ctx, name); err != nil {
@@ -213,6 +217,20 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 	)
 	for {
 		jobs, err := g.queuedJobs(ctx)
+		var oldest time.Time
+		for _, job := range jobs {
+			if !job.CreatedAt.IsZero() && (oldest.IsZero() || job.CreatedAt.Before(oldest)) {
+				oldest = job.CreatedAt
+			}
+		}
+		mu.Lock()
+		active := len(running)
+		mu.Unlock()
+		fields := logrus.Fields{"event": "cloud_queue", "queued": len(jobs), "active": active, "partial": err != nil}
+		if !oldest.IsZero() {
+			fields["oldest_ms"] = max(0, time.Since(oldest).Milliseconds())
+		}
+		logger.WithFields(fields).Debug("Dispatcher queue")
 		if err != nil && ctx.Err() == nil {
 			logger.Warnf("Could not list queued jobs: %v", err)
 		}
@@ -249,7 +267,6 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 			start := ctx.Err() == nil && g.wants(job.Labels) && !running[job.ID] && machines[job.ID] < githubAttempts && len(running) < g.MaxMachines
 			if start {
 				running[job.ID] = true
-
 			}
 			attempt := machines[job.ID] + 1
 			mu.Unlock()
@@ -257,6 +274,9 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 				continue
 			}
 			wg.Go(func() {
+				var machine string
+				var started time.Time
+				entry := logger.WithFields(logrus.Fields{"run_id": job.RunID, "job_id": job.ID, "attempt": attempt})
 				err := g.runJob(ctx, job, state, func(name string) error {
 					if err := state.reserve(name, job.ID, attempt); err != nil {
 						return err
@@ -264,8 +284,25 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 					mu.Lock()
 					machines[job.ID] = attempt
 					mu.Unlock()
+					machine = name
+					started = time.Now()
+					entry.WithFields(logrus.Fields{"event": "cloud_machine_start", "machine": machine}).Info("Starting cloud machine")
 					return nil
 				})
+				if machine != "" {
+					outcome := "finished"
+					switch {
+					case errors.Is(err, errStillBilling):
+						outcome = "teardown_failed"
+					case errors.Is(err, errDispatcherState):
+						outcome = "state_failed"
+					case errors.Is(err, context.Canceled):
+						outcome = "canceled"
+					case err != nil:
+						outcome = "failed"
+					}
+					entry.WithFields(logrus.Fields{"event": "cloud_machine_finish", "machine": machine, "duration_ms": time.Since(started).Milliseconds(), "outcome": outcome}).Info("Cloud machine finished")
+				}
 				mu.Lock()
 				defer mu.Unlock()
 				delete(running, job.ID)
