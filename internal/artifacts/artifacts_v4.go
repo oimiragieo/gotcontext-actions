@@ -333,6 +333,12 @@ func (r *artifactV4Routes) createArtifact(ctx *ArtifactContext) {
 		return
 	}
 	if !r.withUpload(ctx, safePath, func(root *os.Root, stage, dest string) error {
+		if req.ExpiresAt != nil && !req.ExpiresAt.AsTime().After(time.Now()) {
+			return fs.ErrInvalid
+		}
+		if err := expireOnRead(root, dest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 		if _, err := root.Stat(filepath.Dir(dest)); err == nil {
 			return fs.ErrExist
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -344,7 +350,13 @@ func (r *artifactV4Routes) createArtifact(ctx *ArtifactContext) {
 		if err := root.RemoveAll(blocksDir(stage)); err != nil {
 			return err
 		}
-		return root.MkdirAll(filepath.Dir(stage), 0o755)
+		if err := root.MkdirAll(filepath.Dir(stage), 0o755); err != nil {
+			return err
+		}
+		if req.ExpiresAt == nil {
+			return forgetDeadline(root, filepath.Dir(dest))
+		}
+		return saveDeadline(root, filepath.Dir(dest), retention{Deadline: req.ExpiresAt.AsTime()})
 	}) {
 		return
 	}
@@ -413,6 +425,9 @@ func (r *artifactV4Routes) finalizeArtifact(ctx *ArtifactContext) {
 			return err
 		}
 		if err := root.MkdirAll(filepath.Dir(filepath.Dir(dest)), 0o755); err != nil {
+			return err
+		}
+		if err := recordPublication(root, stage, filepath.Dir(dest)); err != nil {
 			return err
 		}
 		if err := root.Rename(filepath.Dir(stage), filepath.Dir(dest)); err != nil {
@@ -560,10 +575,14 @@ func (r *artifactV4Routes) deleteArtifact(ctx *ArtifactContext) {
 		return
 	}
 
-	if rfs, ok := r.fs.(interface{ RemoveAll(string) error }); ok {
-		_ = rfs.RemoveAll(safePath)
-	} else {
-		_ = os.RemoveAll(safePath)
+	rfs, ok := r.fs.(interface{ RemoveAll(string) error })
+	if !ok {
+		ctx.Error(http.StatusNotImplemented)
+		return
+	}
+	if err := rfs.RemoveAll(safePath); err != nil {
+		storageError(ctx.Resp, err)
+		return
 	}
 
 	respData := DeleteArtifactResponse{

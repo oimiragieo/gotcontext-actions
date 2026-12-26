@@ -96,6 +96,9 @@ func (fwfs readWriteFSImpl) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	defer root.Close()
+	if err := expireOnRead(root, rel); err != nil {
+		return nil, err
+	}
 	return root.Open(rel)
 }
 
@@ -145,7 +148,10 @@ func (fwfs readWriteFSImpl) RemoveAll(name string) error {
 		return err
 	}
 	defer root.Close()
-	return root.RemoveAll(rel)
+	if err := root.RemoveAll(rel); err != nil {
+		return err
+	}
+	return forgetDeadline(root, rel)
 }
 
 var gzipExtension = ".gz__"
@@ -326,6 +332,16 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 
 		var list []NamedFileContainerResourceURL
 		for _, entry := range entries {
+			if _, ok := fsys.(readWriteFSImpl); ok && entry.IsDir() {
+				_, err := fs.Stat(fsys, filepath.ToSlash(filepath.Join(safePath, entry.Name())))
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				if err != nil {
+					storageError(w, err)
+					return
+				}
+			}
 			list = append(list, NamedFileContainerResourceURL{
 				Name:                     entry.Name(),
 				FileContainerResourceURL: fmt.Sprintf("http://%s/download/%s", req.Host, runID),
