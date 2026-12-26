@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -274,12 +275,20 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, params httprout
 		return
 	}
 	db.Close()
-	start, _, err := parseContentRange(r.Header.Get("Content-Range"))
+	start, end, err := parseContentRange(r.Header.Get("Content-Range"))
 	if err != nil {
 		h.responseJSON(w, r, 400, err)
 		return
 	}
-	if err := h.storage.Write(cache.ID, start, r.Body); err != nil {
+	if cache.Size >= 0 && end >= cache.Size {
+		h.responseJSON(w, r, 400, errRange)
+		return
+	}
+	if err := h.storage.writeRange(cache.ID, start, end-start+1, r.Body); err != nil {
+		if errors.Is(err, errRange) {
+			h.responseJSON(w, r, 400, err)
+			return
+		}
 		h.responseJSON(w, r, 500, err)
 		return
 	}
@@ -337,6 +346,9 @@ func (h *Handler) commit(w http.ResponseWriter, r *http.Request, params httprout
 	if err := db.Update(cache.ID, cache); err != nil {
 		h.responseJSON(w, r, 500, err)
 		return
+	}
+	if err := h.storage.discardChunks(cache.ID); err != nil {
+		h.logger.Warnf("cleanup committed cache %d: %v", cache.ID, err)
 	}
 
 	h.responseJSON(w, r, 200)
@@ -572,6 +584,9 @@ func parseContentRange(s string) (int64, int64, error) {
 	stop, err := strconv.ParseInt(s2, 10, 64)
 	if err != nil {
 		return 0, 0, fmt.Errorf("parse %q: %w", s, err)
+	}
+	if start < 0 || stop < start || stop >= math.MaxInt64-1 {
+		return 0, 0, errRange
 	}
 	return start, stop, nil
 }
