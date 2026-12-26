@@ -284,10 +284,3 @@ func (e Executor) Finally(finally Executor) Executor {
 		return err
 	}
 }
-
-// Not return an inverted conditional
-func (c Conditional) Not() Conditional {
-	return func(ctx context.Context) bool {
-		return !c(ctx)
-	}
-}

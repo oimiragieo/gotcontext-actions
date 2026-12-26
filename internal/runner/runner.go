@@ -67,7 +67,6 @@ type Config struct {
 	ActionCache                        ActionCache                  // Use a custom ActionCache Implementation
 	ConcurrentJobs                     int                          // Number of max concurrent jobs
 	StrictPlatforms                    bool                         // Fail instead of skipping unmapped platforms
-	OIDCMock                           bool                         // Start a local OIDC mock token endpoint
 	EnvironmentSecrets                 map[string]map[string]string // secrets keyed by deployment environment name
 	EnvironmentVars                    map[string]map[string]string // vars keyed by deployment environment name
 	StepSummaryFile                    string                       // optional host path for aggregated step summaries

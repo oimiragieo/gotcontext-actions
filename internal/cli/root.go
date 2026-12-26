@@ -674,7 +674,6 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			ContainerNetworkMode:               docker_container.NetworkMode(input.networkName),
 			ConcurrentJobs:                     input.concurrentJobs,
 			StrictPlatforms:                    input.strictPlatforms,
-			OIDCMock:                           input.oidcMock,
 			EnvironmentSecrets:                 loadEnvironmentSecretFiles(input.environmentSecrets),
 			EnvironmentVars:                    loadEnvironmentVarFiles(input.environmentVars),
 			StepSummaryFile:                    input.stepSummaryFile,

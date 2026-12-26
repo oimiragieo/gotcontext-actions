@@ -2,7 +2,6 @@ package model
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -28,19 +27,6 @@ func (j *Job) EnvironmentName() string {
 		}
 	}
 	return ""
-}
-
-// GetContinueOnError returns whether the job should continue on error.
-func (j *Job) GetContinueOnError() bool {
-	if j == nil || j.ContinueOnError == "" {
-		return false
-	}
-	v, err := strconv.ParseBool(j.ContinueOnError)
-	if err != nil {
-		// Expression values are interpolated before parse by callers; treat unknown as false.
-		return false
-	}
-	return v
 }
 
 // PermissionsSummary returns a short string describing declared permissions.
