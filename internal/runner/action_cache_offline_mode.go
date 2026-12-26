@@ -16,7 +16,7 @@ type GoGitActionCacheOfflineMode struct {
 	Parent GoGitActionCache
 }
 
-func (c GoGitActionCacheOfflineMode) Fetch(ctx context.Context, cacheDir, url, ref, token string) (string, error) {
+func (c GoGitActionCacheOfflineMode) Fetch(ctx context.Context, cacheDir, url, ref, _ string) (string, error) {
 	logger := common.Logger(ctx)
 
 	gitPath := path.Join(c.Parent.Path, safeFilename(cacheDir)+".git")

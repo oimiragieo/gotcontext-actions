@@ -259,15 +259,14 @@ func (runner *runnerImpl) stagePlan(plan *model.Plan) common.Executor {
 					}
 				}
 
-				var matrixes []map[string]interface{}
-				if m, err := job.GetMatrixes(); err != nil {
+				m, err := job.GetMatrixes()
+				if err != nil {
 					storeJobResult(job, "failure")
 					return fmt.Errorf("job %q: expand matrix: %w", run.JobID, err)
-				} else {
-					log.Debugf("Job Matrices: %v", m)
-					log.Debugf("Runner Matrices: %v", runner.config.Matrix)
-					matrixes = selectMatrixes(m, runner.config.Matrix)
 				}
+				log.Debugf("Job Matrices: %v", m)
+				log.Debugf("Runner Matrices: %v", runner.config.Matrix)
+				matrixes := selectMatrixes(m, runner.config.Matrix)
 				log.Debugf("Final matrix after applying user inclusions '%v'", matrixes)
 
 				// Workflow/job advisory metadata once per job (not per matrix cell).

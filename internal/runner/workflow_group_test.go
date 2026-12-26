@@ -21,5 +21,4 @@ func TestWorkflowGroupIsNotReacquiredPerJob(t *testing.T) {
 	got, release = acquireJobConcurrency(ctx, rc)
 	defer release()
 	require.NotEqual(t, ctx, got)
-
 }
