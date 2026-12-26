@@ -2,6 +2,8 @@ package common
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +13,12 @@ import (
 
 type concurrencyKey struct{}
 
+type holderKey struct{ controller *ConcurrencyController }
+
 type concurrencyHolder struct {
+	parent *concurrencyHolder
+	group  *concurrencyGroup
+	done   <-chan struct{}
 	cancel context.CancelFunc
 	ready  chan struct{}
 }
@@ -47,16 +54,52 @@ func normalizeQueue(queue string) string {
 	}
 }
 
+// A nested caller holds all ancestor groups until its descendants finish.
+// Walk pending requests backwards: if an ancestor is already awaited by
+// the target holder, waiting here would close a cycle. c.mu is held.
+func closesWaitCycle(parent, target *concurrencyHolder) bool {
+	if parent == nil {
+		return false
+	}
+	seen := map[*concurrencyHolder]bool{}
+	queue := []*concurrencyHolder{parent}
+	for len(queue) > 0 {
+		h := queue[0]
+		queue = queue[1:]
+		for ; h != nil && !seen[h]; h = h.parent {
+			seen[h] = true
+			if h == target {
+				return true
+			}
+			for _, w := range h.group.pending {
+				select {
+				case <-w.done: // canceled waiter is draining
+				default:
+					queue = append(queue, w.parent)
+				}
+			}
+		}
+	}
+	return false
+}
+
 // Acquire serializes the group. Single replaces earlier pending work. Max queues up to 100 callers in FIFO order.
 func (c *ConcurrencyController) Acquire(ctx context.Context, group string, cancelInProgress bool, queue string) (context.Context, context.CancelFunc) {
 	if c == nil || group == "" || ctx.Err() != nil {
 		return ctx, func() {}
 	}
 	group = strings.ToLower(group)
-	runCtx, cancel := context.WithCancel(ctx)
-	h := &concurrencyHolder{cancel: cancel, ready: make(chan struct{})}
+	parent, _ := ctx.Value(holderKey{c}).(*concurrencyHolder)
 	c.mu.Lock()
 	g := c.groups[group]
+	if g != nil && closesWaitCycle(parent, g.active) {
+		c.mu.Unlock()
+		denied, cancel := context.WithCancelCause(ctx)
+		cancel(errors.Join(context.Canceled, fmt.Errorf("concurrency group %q would create a wait cycle", group)))
+		return denied, func() {}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	h := &concurrencyHolder{parent: parent, done: runCtx.Done(), cancel: cancel, ready: make(chan struct{})}
 	if g == nil {
 		g = &concurrencyGroup{active: h}
 		c.groups[group] = g
@@ -78,6 +121,7 @@ func (c *ConcurrencyController) Acquire(ctx context.Context, group string, cance
 			g.pending = append(g.pending, h)
 		}
 	}
+	h.group = g
 	c.mu.Unlock()
 
 	release := sync.OnceFunc(func() {
@@ -103,7 +147,7 @@ func (c *ConcurrencyController) Acquire(ctx context.Context, group string, cance
 	case <-runCtx.Done():
 		release()
 	}
-	return runCtx, release
+	return context.WithValue(runCtx, holderKey{c}, h), release
 }
 
 // WithConcurrencyController stores the controller on the context.
