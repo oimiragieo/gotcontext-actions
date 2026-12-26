@@ -174,14 +174,20 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 	if g.MaxMachines < 1 {
 		return fmt.Errorf("the maximum number of machines must be at least 1, got %d", g.MaxMachines)
 	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	logger := common.Logger(ctx)
+	var cleanupErr error
 	for _, name := range g.tracked() {
 		logger.Warnf("Deleting cloud machine %s, which an earlier run of this command left behind", name)
 		if err := g.NewProvider().Delete(ctx, name); err != nil {
-			logger.Errorf("Could not delete cloud machine %s, it may still be billing: %v", name, err)
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("%w: %s: %w", errStillBilling, name, err))
 			continue
 		}
 		g.track(name, false)
+	}
+	if cleanupErr != nil {
+		return cleanupErr
 	}
 	logger.Infof("\u2601  Waiting for jobs of %s with runs-on: [%s]", g.Repo, strings.Join([]string{"self-hosted", Label, g.Kind}, ", "))
 
@@ -200,7 +206,7 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 		}
 		for _, job := range jobs {
 			mu.Lock()
-			start := g.wants(job.Labels) && !running[job.ID] && machines[job.ID] < githubAttempts && len(running) < g.MaxMachines
+			start := ctx.Err() == nil && g.wants(job.Labels) && !running[job.ID] && machines[job.ID] < githubAttempts && len(running) < g.MaxMachines
 			if start {
 				running[job.ID] = true
 				machines[job.ID]++
@@ -215,14 +221,18 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 				mu.Lock()
 				defer mu.Unlock()
 				delete(running, job.ID)
-				if err != nil && ctx.Err() == nil {
+				if errors.Is(err, errStillBilling) {
+					// Never admit more work after losing track of a billable resource.
+					cleanupErr = errors.Join(cleanupErr, err)
+					stop()
+				} else if err != nil && ctx.Err() == nil {
 					logger.Errorf("Job %q (%d), machine %d of %d: %v", job.Name, job.ID, attempt, githubAttempts, err)
 				}
 			})
 		}
 		if sleep(ctx, githubPollDelay) != nil {
 			wg.Wait()
-			return nil
+			return cleanupErr
 		}
 	}
 }

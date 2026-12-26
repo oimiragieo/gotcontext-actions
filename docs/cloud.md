@@ -69,7 +69,7 @@ ExecStart=/usr/local/bin/gotcontext-actions --cloud gcp --cloud-github owner/rep
 Restart=always
 RestartSec=10
 # Stopping deletes the machines first, which can take a few minutes.
-TimeoutStopSec=330
+TimeoutStopSec=420
 
 [Install]
 WantedBy=multi-user.target
@@ -195,7 +195,8 @@ leave it billing.
 3. **A second limit on Runpod.** The pod also has a stop time ten minutes
    after the duration.
 
-If deletion fails, the command exits with an error that names the machine
+If deletion fails, the dispatcher stops admitting jobs and drains its workers,
+even when shutdown is already underway. The command exits with an error that names the machine
 and says `MAY STILL BE BILLING`. Machines are named `gca-<random>`; gcp VMs
 carry the label `gotcontext-actions=ephemeral`:
 
