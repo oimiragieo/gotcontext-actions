@@ -77,7 +77,7 @@ Not run live: a job cancelled while its machine boots (unit tested), more queued
 
 ## Known limits
 
-See backlog. The one a user meets first: every machine pulls its images again (C5); `actions/cache` content is kept (C5a).
+See backlog. The one a user meets first: a job with `container:` gets no `actions/cache` content (C5). The shallow action fetch (C5b) is on `main`, not in `v0.2.0`.
 
 ## Cloud accounts used
 
@@ -96,7 +96,7 @@ See backlog. The one a user meets first: every machine pulls its images again (C
 ## Next steps (ordered)
 
 1. Read remote CI on the pull request for this branch (backlog C2).
-2. Measure where a cold machine spends its time before caching images (C5).
+2. What is left of a cold gcp run is the VM itself: about 25 s to boot and 20 s to delete.
 3. Close Dependabot #21/#22 as stale once the branch lands; take #19/#20 one at a time.
 4. A real spot reclaim against `--cloud-retries` (C3) has not been seen.
 

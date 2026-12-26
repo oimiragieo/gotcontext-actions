@@ -43,7 +43,7 @@ func TestCloudOptions(t *testing.T) {
 	assert.Equal(t, "42", options.RunID)
 	for _, want := range []string{
 		"--directory=repo", "--workflows=.github/workflows", "--job=build", "--matrix=os:linux", "--matrix=go:1",
-		"--platform=ubuntu-latest=img", "--secret-file=../secrets.yml", "--eventpath=../event.json",
+		"--platform=ubuntu-latest=img", "--secret-file=../secrets.yml", "--eventpath=../event.json", "--use-new-action-cache",
 	} {
 		assert.Contains(t, options.Args, want)
 	}

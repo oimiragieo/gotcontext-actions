@@ -340,6 +340,10 @@ func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options
 		return cloud.Options{}, err
 	}
 	args = append(args, forwarded...)
+	if !cmd.Flags().Changed("use-new-action-cache") {
+		// A new machine has no actions yet, and this fetches one commit of each instead of its history.
+		args = append(args, "--use-new-action-cache")
+	}
 	args = append(args, input.cloud.platformArgs(input)...)
 
 	files := map[string][]byte{}

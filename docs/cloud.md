@@ -267,4 +267,5 @@ Two things to know:
   the job container. With `--no-skip-checkout`, `actions/checkout` fetches
   from the remote instead.
 - Only `actions/cache` content outlives the machine, see "Caches". Images and
-  action downloads are fetched again on every machine.
+  actions are fetched again on every machine. On gcp that took 6 s for the
+  default image and 1 s for three actions.
