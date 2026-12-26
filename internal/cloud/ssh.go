@@ -399,23 +399,79 @@ func (c *cappedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// extract writes regular files only. CopyCollector refuses paths outside dst,
-// because workflow code controls the names in the archive.
-func extract(r io.Reader, dst string) (int, error) {
+// Stage on the destination filesystem until the complete archive, including
+// its gzip trailer and the remote command's exit status, has been read.
+func extract(r io.Reader, dst string) (count int, result error) {
+	parent := filepath.Dir(dst)
+	_, err := os.Lstat(dst)
+	merge := err == nil
+	if merge {
+		parent = dst
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	} else if err := os.MkdirAll(parent, 0755); err != nil {
+		return 0, err
+	}
+	stage, err := os.MkdirTemp(parent, ".gca-artifacts-")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { result = errors.Join(result, os.RemoveAll(stage)) }()
+	n, err := unpackArtifacts(r, stage)
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	if !merge {
+		if err := os.Rename(stage, dst); err != nil {
+			return 0, err
+		}
+		return n, nil
+	}
+
+	// Preserve unrelated local files in a previously downloaded run. Publish
+	// each verified file with a rename, reporting any partial merge.
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { result = errors.Join(result, root.Close()) }()
+	err = filepath.WalkDir(stage, func(name string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(stage, name)
+		if err != nil {
+			return err
+		}
+		target := rel
+		if d.IsDir() {
+			return root.MkdirAll(target, 0755)
+		}
+		if err := root.Rename(filepath.Join(filepath.Base(stage), rel), target); err != nil {
+			return fmt.Errorf("publish artifact %q after %d files: %w", rel, count, err)
+		}
+		count++
+		return nil
+	})
+	return count, err
+}
+
+func unpackArtifacts(r io.Reader, dst string) (int, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return 0, err
 	}
 	out := &filecollector.CopyCollector{DstDir: dst}
-	tr := tar.NewReader(&cappedReader{r: gz, left: maxArtifactBytes})
+	stream := &cappedReader{r: gz, left: maxArtifactBytes}
+	tr := tar.NewReader(stream)
 	left := maxArtifactBytes
 	n := 0
 	for {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			// Drain the padding so the sender does not block on a closed pipe.
-			_, err := io.Copy(io.Discard, r)
-			return n, err
+			// Tar EOF precedes the gzip checksum. Keep the same limit on padding.
+			_, err := io.Copy(io.Discard, stream)
+			return n, errors.Join(err, gz.Close())
 		}
 		if err != nil {
 			return n, err

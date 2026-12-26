@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -394,4 +395,47 @@ func TestExtractStaysInsideDestination(t *testing.T) {
 	_, err := extract(&buf, filepath.Join(parent, "artifacts"))
 	require.Error(t, err)
 	assert.NoFileExists(t, filepath.Join(parent, "evil"))
+}
+
+func TestExtractCommitsOnlyCompleteArtifacts(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, name := range []string{"existing", "job/report"} {
+		require.NoError(t, writeFile(tw, name, 0600, 3, strings.NewReader("new")))
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	data := buf.Bytes()
+	corrupt := bytes.Clone(data)
+	corrupt[len(data)-8] ^= 1
+	dst := t.TempDir()
+	for _, name := range []string{"existing", "keep"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dst, name), []byte("old"), 0600))
+	}
+	check := func(name, want string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dst, name))
+		require.NoError(t, err)
+		require.Equal(t, want, string(b))
+	}
+	for _, r := range []io.Reader{
+		bytes.NewReader(corrupt),
+		bytes.NewReader(data[:len(data)-4]),
+		io.MultiReader(bytes.NewReader(data), iotest.ErrReader(errors.New("remote tar failed"))),
+	} {
+		n, err := extract(r, dst)
+		require.Error(t, err)
+		require.Zero(t, n)
+		check("existing", "old")
+		files, err := os.ReadDir(dst)
+		require.NoError(t, err)
+		require.Len(t, files, 2)
+	}
+	n, err := extract(bytes.NewReader(data), dst)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	check("existing", "new")
+	check("job/report", "new")
+	check("keep", "old")
 }
