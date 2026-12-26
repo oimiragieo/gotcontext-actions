@@ -5,6 +5,7 @@ package container
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -109,10 +110,7 @@ func imageBuild(ctx context.Context, cli client.APIClient, options client.ImageB
 		return err
 	}
 	streamErr := logDockerResponse(common.Logger(ctx), resp.Body, err != nil)
-	if streamErr != nil {
-		return streamErr
-	}
-	return err
+	return errors.Join(err, streamErr)
 }
 
 // isMissingImageContent reports the containerd image store error for a

@@ -31,6 +31,7 @@ func logDockerResponse(logger logrus.FieldLogger, dockerResponse io.ReadCloser, 
 	defer dockerResponse.Close()
 
 	scanner := bufio.NewScanner(dockerResponse)
+	scanner.Buffer(make([]byte, 4096), 4<<20)
 	msg := dockerMessage{}
 
 	for scanner.Scan() {
@@ -71,7 +72,7 @@ func logDockerResponse(logger logrus.FieldLogger, dockerResponse io.ReadCloser, 
 		}
 	}
 
-	return nil
+	return scanner.Err()
 }
 
 func writeLog(logger logrus.FieldLogger, isError bool, format string, args ...interface{}) {
