@@ -124,7 +124,6 @@ func newJobExecutor(info jobInfo, sf stepFactory, rc *RunContext) common.Executo
 	var setJobResultExecutor common.Executor = func(ctx context.Context) error {
 		jobError := common.JobError(ctx)
 		setJobResult(ctx, info, rc, jobError == nil)
-		setJobOutputs(ctx, rc)
 		return nil
 	}
 
@@ -241,15 +240,7 @@ func printStepSummaries(ctx context.Context, rc *RunContext) {
 func setJobResult(ctx context.Context, info jobInfo, rc *RunContext, success bool) {
 	logger := common.Logger(ctx)
 	job := rc.Run.Job()
-	mu := jobResultMutex(job)
-	mu.Lock()
-
 	jobResult := "success"
-	// we have only one result for a whole matrix build, so we need
-	// to keep an existing result state if we run a matrix
-	if len(info.matrix()) > 0 && job != nil && job.Result != "" {
-		jobResult = job.Result
-	}
 
 	if !success {
 		jobResult = "failure"
@@ -263,16 +254,7 @@ func setJobResult(ctx context.Context, info jobInfo, rc *RunContext, success boo
 		}
 	}
 
-	// Failure wins across matrix cells.
-	if job != nil && job.Result == "failure" && jobResult == "success" && len(info.matrix()) > 0 {
-		jobResult = "failure"
-	}
-	mu.Unlock()
-
 	info.result(jobResult)
-	if rc.caller != nil {
-		rc.caller.runContext.result(jobResult)
-	}
 
 	jobResultMessage := "succeeded"
 	if jobResult != "success" {

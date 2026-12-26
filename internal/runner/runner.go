@@ -142,6 +142,7 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 		stage := plan.Stages[i]
 		stagePipeline = append(stagePipeline, func(ctx context.Context) error {
 			pipeline := make([]common.Executor, 0)
+			var publish []func()
 			for _, run := range stage.Runs {
 				log.Debugf("Stages Runs: %v", stage.Runs)
 				stageExecutor := make([]common.Executor, 0)
@@ -219,8 +220,10 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 					maxParallel = len(matrixes)
 				}
 
+				cells := make([]*RunContext, 0, len(matrixes))
 				for i, matrix := range matrixes {
 					rc := runner.newRunContext(ctx, run, matrix)
+					cells = append(cells, rc)
 					rc.JobName = rc.Name
 					if len(matrixes) > 1 {
 						rc.Name = fmt.Sprintf("%s-%d", rc.Name, i+1)
@@ -239,6 +242,7 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 						return executor(common.WithJobErrorContainer(WithJobLogger(ctx, rc.Run.JobID, jobName, rc.Config, &rc.Masks, matrix)))
 					})
 				}
+				publish = append(publish, func() { publishCells(job, cells) })
 				if failFast {
 					pipeline = append(pipeline, common.NewParallelFailFastExecutor(maxParallel, stageExecutor...))
 				} else {
@@ -247,11 +251,35 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 			}
 
 			log.Debugf("PlanExecutor concurrency: %d", runner.config.GetConcurrentJobs())
-			return common.NewParallelExecutor(runner.config.GetConcurrentJobs(), pipeline...)(ctx)
+			err := common.NewParallelExecutor(runner.config.GetConcurrentJobs(), pipeline...)(ctx)
+			// Publish only after all jobs in the stage stop reading workflow outputs.
+			for _, publishJob := range publish {
+				publishJob()
+			}
+			return err
 		})
 	}
 
-	return wrapPlanWithConcurrency(common.NewPipelineExecutor(stagePipeline...).Then(handleFailure(plan)))
+	runPlan := common.NewPipelineExecutor(stagePipeline...).Then(handleFailure(plan))
+	if runner.caller != nil {
+		execute := runPlan
+		runPlan = func(ctx context.Context) error {
+			err := execute(ctx)
+			result := "success"
+			if err != nil {
+				result = "failure"
+			}
+			runner.caller.runContext.result(result)
+			for _, stage := range plan.Stages {
+				for _, run := range stage.Runs {
+					setJobOutputs(ctx, runner.newRunContext(ctx, run, nil))
+					return err
+				}
+			}
+			return err
+		}
+	}
+	return wrapPlanWithConcurrency(runPlan)
 }
 
 func wrapPlanWithConcurrency(exec common.Executor) common.Executor {
@@ -296,6 +324,9 @@ func selectMatrixes(originalMatrixes []map[string]interface{}, targetMatrixValue
 }
 
 func (runner *runnerImpl) newRunContext(ctx context.Context, run *model.Run, matrix map[string]interface{}) *RunContext {
+	if matrix != nil {
+		run = cellRun(run)
+	}
 	rc := &RunContext{
 		Config:        runner.config,
 		Run:           run,
