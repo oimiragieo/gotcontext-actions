@@ -24,16 +24,13 @@ func localActionRepo(t *testing.T) (string, string) {
 	t.Setenv("GIT_CONFIG_VALUE_0", "true")
 	root := filepath.ToSlash(t.TempDir())
 	repo := root + "/org/action"
-	fixtureGit(t, root, "", "init", "--initial-branch=main", repo)
 	updateAction(t, repo, "one")
 	return root, repo
 }
 
 func updateAction(t *testing.T, repo, body string) {
 	t.Helper()
-	fixtureEntry(t, repo, "100644", ".github/workflows/test.yml", body)
-	fixtureEntry(t, repo, "100644", "js/file", body)
-	fixtureGit(t, repo, "", "commit", "-m", body)
+	fixtureCommit(t, repo, map[string]string{".github/workflows/test.yml": body, "js/file": body}, nil)
 }
 
 func TestOfflineCacheNeverContactsRemote(t *testing.T) {

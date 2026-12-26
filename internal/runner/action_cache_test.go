@@ -5,14 +5,20 @@ import (
 	"io"
 	"testing"
 
+	git "github.com/go-git/go-git/v5"
 	"github.com/stretchr/testify/require"
 )
 
 func TestActionCache(t *testing.T) {
 	_, repo := localActionRepo(t)
 	cache := GoGitActionCache{Path: t.TempDir()}
-	want := fixtureGit(t, repo, "", "rev-parse", "HEAD")
-	fixtureGit(t, repo, "", "tag", "v1")
+	r, err := git.PlainOpen(repo)
+	require.NoError(t, err)
+	head, err := r.Head()
+	require.NoError(t, err)
+	want := head.Hash().String()
+	_, err = r.CreateTag("v1", head.Hash(), nil)
+	require.NoError(t, err)
 	for _, ref := range []string{"main", "refs/heads/main", "HEAD", "v1", want} {
 		t.Run(ref, func(t *testing.T) {
 			ctx := t.Context()
