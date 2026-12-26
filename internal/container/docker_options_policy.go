@@ -97,7 +97,7 @@ func checkRestrictedHostConfig(hc *container.HostConfig, networkMode string) err
 	if len(hc.VolumesFrom) > 0 {
 		reject("--volumes-from %s", strings.Join(hc.VolumesFrom, ","))
 	}
-	if n := string(hc.NetworkMode); n != "" && n != networkMode && (hc.NetworkMode.IsHost() || hc.NetworkMode.IsContainer()) {
+	if n := string(hc.NetworkMode); n != "" && n != networkMode && (n == "host" || hc.NetworkMode.IsContainer()) {
 		reject("--network %s", n)
 	}
 	for _, b := range hc.Binds {
