@@ -39,6 +39,9 @@ func TestIdleJobResult(t *testing.T) {
 	run, idle := context.WithCancel(parent)
 	idle()
 	require.NoError(t, jobRunError(parent, run, context.Canceled))
+	require.NoError(t, jobRunError(parent, run, errors.Join(context.Canceled, nil)))
+	failed := errors.New("workflow failed")
+	require.ErrorIs(t, jobRunError(parent, run, errors.Join(errors.Join(failed, context.Canceled))), failed)
 	for _, failure := range []error{errors.New("creation failed"), errors.New("exit status 1"), errStillBilling, errDispatcherState} {
 		require.ErrorIs(t, jobRunError(parent, run, failure), failure)
 	}

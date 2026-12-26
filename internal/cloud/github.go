@@ -404,9 +404,22 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 
 func jobRunError(ctx, runCtx context.Context, err error) error {
 	// A late idle notification must not hide an already failed job.
-	if ctx.Err() == nil && runCtx.Err() == context.Canceled && errors.Is(err, context.Canceled) &&
-		!errors.Is(err, errStillBilling) && !errors.Is(err, errDispatcherState) {
-		return nil
+	if ctx.Err() != nil || runCtx.Err() != context.Canceled {
+		return err
+	}
+	// Run joins its result with teardown, even when teardown succeeded.
+	for cause := err; cause != nil; {
+		if cause == context.Canceled {
+			return nil
+		}
+		if joined, ok := cause.(interface{ Unwrap() []error }); ok {
+			if len(joined.Unwrap()) != 1 {
+				return err
+			}
+			cause = joined.Unwrap()[0]
+		} else {
+			cause = errors.Unwrap(cause)
+		}
 	}
 	return err
 }
