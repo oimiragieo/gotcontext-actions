@@ -8,9 +8,7 @@
 version: 2
 updates:
   - package-ecosystem: 'github-actions'
-    directories:
-      - '/'
-      - '/.github/actions/*'
+    directory: '/'
     schedule:
       interval: 'monthly'
     cooldown:
@@ -30,10 +28,7 @@ updates:
         patterns:
         - '*'
   - package-ecosystem: 'docker'
-    directories:
-      - '/.cursor'
-      - '/.github/actions/choco'
-      - '/.github/ci/fixtures'
+    directory: '/.github/ci/fixtures'
     schedule:
       interval: 'monthly'
     cooldown:
