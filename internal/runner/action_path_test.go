@@ -277,13 +277,18 @@ func TestLocalDockerContextRoot(t *testing.T) {
 			Config:       &Config{Workdir: workdir},
 			JobContainer: &containerMock{},
 		}
-		root := localActionWorkspace(rc)
-		assert.Equal(t, workdir, root)
-		assert.NoError(t, rejectHostContextEscape(root, action))
+		// The container sees a Linux mount. Host filesystem checks need the
+		// original native path even when the runner translates a drive letter.
+		want := workdir
+		if drive := filepath.VolumeName(workdir); drive != "" {
+			want = "/mnt/" + strings.ToLower(strings.TrimSuffix(drive, ":")) + filepath.ToSlash(strings.TrimPrefix(workdir, drive))
+		}
+		assert.Equal(t, want, localActionWorkspace(rc))
+		assert.NoError(t, rejectHostContextEscape(workdir, action))
 		body, err := os.ReadFile(filepath.Join(workdir, "escape", "SECRET.txt"))
 		require.NoError(t, err)
 		assert.Equal(t, "host-secret", string(body))
-		assert.Error(t, rejectHostContextEscape(root, filepath.Join(workdir, "escape")))
+		assert.Error(t, rejectHostContextEscape(workdir, filepath.Join(workdir, "escape")))
 		_, _, err = resolveDockerContext(action, "../../../../../../tmp/secret/Dockerfile", true)
 		assert.Error(t, err)
 		_, err = resolveLocalActionDir(workdir, "./../../..")
