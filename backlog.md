@@ -1,21 +1,21 @@
 # Backlog — gotcontext-actions
 
-Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephemeral-runners` (local only, not pushed). Tip: `git log -1`.
+Reviewed **2026-12-26**. Check `git log -1` and the [handoff](HANDOFF.md) for the scope of historical results.
 
-## Open
+## Status
 
 | ID | Item | State | Note |
 | --- | --- | --- | --- |
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
 | C6 | One machine per job for `--cloud` runs started from the command line | **NOT STARTED** | `--cloud-github` already uses one machine per job. |
-| C8 | Per-job machine counts survive a restart of the `--cloud-github` dispatcher | **NOT STARTED** | After a restart a job that cannot start may get three more machines. |
+| C8 | Per-job budgets after dispatcher restart | **IMPLEMENTED** | `TestRegistrationFailuresDoNotSpendMachineBudget` checks a restart with persisted state. Live recovery of budgets remains unverified. |
 | B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |
-| B9 | Service-container health checks | **NOT STARTED** | Same. |
+| B9 | Service-container health checks | **PARTIAL** | `RunContext.waitForServiceContainers` already polls Docker health. The runner has a MySQL health-check fixture. Specify remaining parity cases before adding another wait path. |
 | B10 | Pre-push local runner UX | **NOT STARTED** | Same. |
 | B11 | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` on Windows | **DONE** 2026-12-26 | The test expected the raw Windows path; the code returns forward slashes. Passes on Windows now. |
-| B12 | `TestGitCloneExecutor` needs the network | **OPEN** | Timed out at 200 s under `-race` in a container on 2026-12-25. Not the merge gate. |
+| B12 | Network-dependent Git clone fixtures | **DONE** | `TestGitCloneExecutor`, `TestCloneIfRequired` and action cache tests use local Git repositories. Other integration tests can still require a network. |
 
-## Done on this branch (2026-12-25)
+## Historical results (2026-12-25)
 
 | ID | Item | Receipt |
 | --- | --- | --- |

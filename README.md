@@ -20,7 +20,7 @@ The machine is created for the run and deleted after it, whether the workflow pa
 
 Local merge gate: `CGO_ENABLED=1 go test -race -count=1 -timeout 180s ./internal/common/ ./internal/model/ ./internal/cloud/`. Full `go test ./...` (Docker plus live clones) is not the merge gate.
 
-Receipts for the current branch are in [HANDOFF.md](HANDOFF.md); open work is in [backlog.md](backlog.md).
+See [operations and rollback](docs/operations.md) and the [backlog](backlog.md). The results below and in [HANDOFF.md](HANDOFF.md) are historical evidence from 2026-12-25. Repeat checks at the current commit.
 
 | Result | Evidence |
 | --- | --- |
@@ -29,7 +29,6 @@ Receipts for the current branch are in [HANDOFF.md](HANDOFF.md); open work is in
 | Worked | Upstream nektos/act `9ae6f10` merged. Go 1.26.12. `govulncheck ./...`: `No vulnerabilities found.` |
 | Worked | `golangci-lint` v2.11.4 on a clean Linux clone: `0 issues`. |
 | Worked | `v0.1.0` published 2026-12-25. The released Windows binary ran `--cloud gcp` with no `--cloud-runner`; the VM installed the release and was deleted after the job. |
-| Do not "fix" as product bugs | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` can fail on Windows path slash style. `TestGitCloneExecutor` needs the network and can time out. |
 
 Binaries: `cmd/gotcontext-actions` and `cmd/act` call `internal/cli`.
 

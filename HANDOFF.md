@@ -1,6 +1,6 @@
 # Agent handoff — gotcontext-actions
 
-Written **2026-12-25**. If `git log -1` differs from the commits below, re-verify before trusting anything here.
+Historical test receipts from **2026-12-25**. For current recovery steps see [operations](docs/operations.md). If `git log -1` differs from the commits below, re-verify before trusting anything here.
 
 ## Objective
 
@@ -89,16 +89,13 @@ See backlog. The one a user meets first: the shallow action fetch (C5b) and the 
 
 - GCP goes through the `gcloud` CLI and Runpod through its REST API, so no cloud SDK was added to `go.mod`. `golang.org/x/crypto` moved from indirect to direct for SSH.
 - SSH keys made per run are ECDSA P-384; the key exchange uses the ML-KEM hybrid when the server offers it.
-- One machine per workflow run, not per job.
+- A direct cloud run uses one machine per workflow attempt. The GitHub dispatcher provisions per job.
 - Merge gate stays short: race tests for `common`, `model`, `cloud`. Not full `go test ./...`.
 - No force-push; do not touch other agents' worktrees.
 
-## Next steps (ordered)
+## Follow-up
 
-1. Read remote CI on the pull request for this branch (backlog C2).
-2. What is left of a cold gcp run is the VM itself: about 25 s to boot and 20 s to delete.
-3. Close Dependabot #21/#22 as stale once the branch lands; take #19/#20 one at a time.
-4. A real spot reclaim against `--cloud-retries` (C3) has not been seen.
+Use the [backlog](backlog.md) and current PR state before acting on dated issue numbers. A real spot reclaim remains a separate exercise from testing retry logic locally.
 
 ## Hard rules
 
