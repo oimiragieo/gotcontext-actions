@@ -172,13 +172,15 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 
 					strategyRc := runner.newRunContext(ctx, run, nil)
 					if err := strategyRc.NewExpressionEvaluator(ctx).EvaluateYamlNode(ctx, &job.Strategy.RawMatrix); err != nil {
-						log.Errorf("Error while evaluating matrix: %v", err)
+						storeJobResult(job, "failure")
+						return fmt.Errorf("job %q: evaluate matrix: %w", run.JobID, err)
 					}
 				}
 
 				var matrixes []map[string]interface{}
 				if m, err := job.GetMatrixes(); err != nil {
-					log.Errorf("Error while get job's matrix: %v", err)
+					storeJobResult(job, "failure")
+					return fmt.Errorf("job %q: expand matrix: %w", run.JobID, err)
 				} else {
 					log.Debugf("Job Matrices: %v", m)
 					log.Debugf("Runner Matrices: %v", runner.config.Matrix)
