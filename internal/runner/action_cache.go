@@ -3,15 +3,12 @@ package runner
 import (
 	"archive/tar"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
@@ -21,6 +18,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	checkout "github.com/oimiragieo/gotcontext-actions/internal/common/git"
 )
 
 type ActionCache interface {
@@ -32,21 +30,15 @@ type GoGitActionCache struct {
 	Path string
 }
 
-// Per-repository locks so concurrent matrix jobs cloning the same action do not corrupt the bare repo.
-var goGitActionCacheLocks sync.Map // gitPath -> *sync.Mutex
-
-func goGitActionCacheLock(gitPath string) *sync.Mutex {
-	v, _ := goGitActionCacheLocks.LoadOrStore(gitPath, &sync.Mutex{})
-	return v.(*sync.Mutex)
-}
-
 func (c GoGitActionCache) Fetch(ctx context.Context, cacheDir, url, ref, token string) (string, error) {
 	logger := common.Logger(ctx)
 
 	gitPath := path.Join(c.Path, safeFilename(cacheDir)+".git")
-	mu := goGitActionCacheLock(gitPath)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock, err := checkout.LockCheckout(ctx, gitPath)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 
 	logger.Infof("GoGitActionCache fetch %s with ref %s at %s", url, ref, gitPath)
 
@@ -58,11 +50,9 @@ func (c GoGitActionCache) Fetch(ctx context.Context, cacheDir, url, ref, token s
 	if err != nil {
 		return "", fmt.Errorf("GoGitActionCache failed to open bare git %s with ref %s at %s: %w", url, ref, gitPath, err)
 	}
-	tmpBranch := make([]byte, 12)
-	if _, err := rand.Read(tmpBranch); err != nil {
-		return "", fmt.Errorf("GoGitActionCache failed to generate random tmp branch %s with ref %s at %s: %w", url, ref, gitPath, err)
-	}
-	branchName := hex.EncodeToString(tmpBranch)
+	// The online writer owns the offline reference. A repeated fetch can
+	// report NoErrAlreadyUpToDate when this ref already names the commit.
+	branchName := "refs/action-cache-offline/" + ref
 
 	var auth transport.AuthMethod
 	if token != "" {
@@ -80,9 +70,6 @@ func (c GoGitActionCache) Fetch(ctx context.Context, cacheDir, url, ref, token s
 	if err != nil {
 		return "", fmt.Errorf("GoGitActionCache failed to create remote %s with ref %s at %s: %w", url, ref, gitPath, err)
 	}
-	defer func() {
-		_ = gogitrepo.DeleteBranch(branchName)
-	}()
 	if err := remote.FetchContext(ctx, &git.FetchOptions{
 		RefSpecs: []config.RefSpec{
 			config.RefSpec(ref + ":" + branchName),
@@ -90,7 +77,7 @@ func (c GoGitActionCache) Fetch(ctx context.Context, cacheDir, url, ref, token s
 		Auth:  auth,
 		Force: true,
 		Depth: 1,
-	}); err != nil {
+	}); err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return "", fmt.Errorf("GoGitActionCache failed to fetch %s with ref %s at %s: %w", url, ref, gitPath, err)
 	}
 	hash, err := gogitrepo.ResolveRevision(plumbing.Revision(branchName))
@@ -143,9 +130,11 @@ func (c GoGitActionCache) GetTarArchive(ctx context.Context, cacheDir, sha, incl
 	logger := common.Logger(ctx)
 
 	gitPath := path.Join(c.Path, safeFilename(cacheDir)+".git")
-	mu := goGitActionCacheLock(gitPath)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock, err := checkout.LockCheckout(ctx, gitPath)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	logger.Infof("GoGitActionCache get content %s with sha %s subpath '%s' at %s", cacheDir, sha, includePrefix, gitPath)
 

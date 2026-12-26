@@ -2,12 +2,14 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path"
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	checkout "github.com/oimiragieo/gotcontext-actions/internal/common/git"
 )
 
 type GoGitActionCacheOfflineMode struct {
@@ -21,25 +23,20 @@ func (c GoGitActionCacheOfflineMode) Fetch(ctx context.Context, cacheDir, url, r
 
 	logger.Infof("GoGitActionCacheOfflineMode fetch content %s with ref %s at %s", url, ref, gitPath)
 
-	sha, fetchErr := c.Parent.Fetch(ctx, cacheDir, url, ref, token)
-	gogitrepo, err := git.PlainOpen(gitPath)
+	unlock, err := checkout.LockCheckout(ctx, gitPath)
 	if err != nil {
-		return "", fetchErr
+		return "", err
 	}
-	refName := plumbing.ReferenceName("refs/action-cache-offline/" + ref)
-	r, err := gogitrepo.Reference(refName, true)
-	if fetchErr == nil {
-		if err != nil || sha != r.Hash().String() {
-			if err == nil {
-				refName = r.Name()
-			}
-			ref := plumbing.NewHashReference(refName, plumbing.NewHash(sha))
-			_ = gogitrepo.Storer.SetReference(ref)
-		}
-	} else if err == nil {
-		return r.Hash().String(), nil
+	defer unlock()
+	repo, err := git.PlainOpen(gitPath)
+	if err != nil {
+		return "", fmt.Errorf("action %s@%s is unavailable offline: %w", url, ref, err)
 	}
-	return sha, fetchErr
+	sha, err := repo.ResolveRevision(plumbing.Revision("refs/action-cache-offline/" + ref))
+	if err != nil {
+		return "", fmt.Errorf("action %s@%s is unavailable offline: %w", url, ref, err)
+	}
+	return sha.String(), nil
 }
 
 func (c GoGitActionCacheOfflineMode) GetTarArchive(ctx context.Context, cacheDir, sha, includePrefix string) (io.ReadCloser, error) {

@@ -261,6 +261,17 @@ type NewGitCloneExecutorInput struct {
 
 // CloneIfRequired ...
 func CloneIfRequired(ctx context.Context, refName plumbing.ReferenceName, input NewGitCloneExecutorInput, logger log.FieldLogger) (*git.Repository, error) {
+	if input.OfflineMode {
+		repo, err := git.PlainOpen(input.Dir)
+		if err != nil {
+			return nil, fmt.Errorf("checkout %s is unavailable offline: %w", input.Dir, err)
+		}
+		remote, err := repo.Remote("origin")
+		if err != nil || len(remote.Config().URLs) == 0 || remote.Config().URLs[0] != input.URL {
+			return nil, fmt.Errorf("checkout %s does not match offline remote %s", input.Dir, input.URL)
+		}
+		return repo, nil
+	}
 	// If the remote URL has changed, remove the directory and clone again.
 	if r, err := git.PlainOpen(input.Dir); err == nil {
 		if remote, err := r.Remote("origin"); err == nil {
@@ -362,6 +373,7 @@ func NewGitCloneExecutor(input NewGitCloneExecutorInput) common.Executor {
 		rev := plumbing.Revision(input.Ref)
 		if hash, err = r.ResolveRevision(rev); err != nil {
 			logger.Errorf("Unable to resolve %s: %v", input.Ref, err)
+			return err
 		}
 
 		if hash.String() != input.Ref && len(input.Ref) >= 4 && strings.HasPrefix(hash.String(), input.Ref) {
