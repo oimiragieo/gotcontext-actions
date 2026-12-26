@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rhysd/actionlint"
 	"gopkg.in/yaml.v3"
@@ -99,17 +100,23 @@ type BooleanDefinition struct {
 type NullDefinition struct {
 }
 
-func GetWorkflowSchema() *Schema {
-	sh := &Schema{}
-	_ = json.Unmarshal([]byte(workflowSchema), sh)
-	return sh
+// Schema definitions are embedded and read-only. Validation state lives on Node.
+var (
+	workflowDefinitions = sync.OnceValue(func() *Schema { return decodeSchema(workflowSchema) })
+	actionDefinitions   = sync.OnceValue(func() *Schema { return decodeSchema(actionSchema) })
+	insertDirective     = regexp.MustCompile(`\${{\s*insert\s*}}`)
+)
+
+func decodeSchema(raw string) *Schema {
+	var s Schema
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		panic(fmt.Errorf("invalid embedded schema: %w", err))
+	}
+	return &s
 }
 
-func GetActionSchema() *Schema {
-	sh := &Schema{}
-	_ = json.Unmarshal([]byte(actionSchema), sh)
-	return sh
-}
+func GetWorkflowSchema() *Schema { return workflowDefinitions() }
+func GetActionSchema() *Schema   { return actionDefinitions() }
 
 type Node struct {
 	Definition string
@@ -369,7 +376,6 @@ func (s *Node) checkMapping(node *yaml.Node, def Definition) error {
 	if node.Kind != yaml.MappingNode {
 		return fmt.Errorf("%sExpected a mapping got %v", formatLocation(node), getStringKind(node.Kind))
 	}
-	insertDirective := regexp.MustCompile(`\${{\s*insert\s*}}`)
 	var allErrors error
 	var missing []string
 	if s.strict {
