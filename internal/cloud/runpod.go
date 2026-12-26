@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -150,32 +151,60 @@ func (r *RunPodProvider) createRequest(m Machine) (map[string]any, error) {
 	return body, nil
 }
 
+// matchingPods takes a complete snapshot before issuing deletes. Mutating
+// the listing mid-scan could otherwise skip pods on later pages.
+func (r *RunPodProvider) matchingPods(ctx context.Context, name string) ([]string, error) {
+	var ids []string
+	seen := map[string]bool{}
+	for path := "/pods"; ; {
+		var list struct {
+			Pods       []runpodPod `json:"pods"`
+			Pagination struct {
+				Next string `json:"nextCursor"`
+			} `json:"pagination"`
+		}
+		if err := r.call(ctx, http.MethodGet, path, "", nil, &list); err != nil {
+			return nil, err
+		}
+		if list.Pods == nil {
+			return nil, errors.New("Runpod response missing pods")
+		}
+		for _, pod := range list.Pods {
+			if pod.Name == name && pod.Status != "TERMINATED" {
+				ids = append(ids, pod.ID)
+			}
+		}
+		cursor := list.Pagination.Next
+		if cursor == "" {
+			return ids, nil
+		}
+		if seen[cursor] {
+			return nil, errors.New("Runpod pagination repeated a cursor")
+		}
+		seen[cursor] = true
+		path = "/pods?cursor=" + url.QueryEscape(cursor)
+	}
+}
+
 // Delete finds pods by name, because a create that failed may not have
 // returned an ID. It returns once the API no longer lists the pod.
 func (r *RunPodProvider) Delete(ctx context.Context, name string) error {
 	for {
-		var list struct {
-			Pods []runpodPod `json:"pods"`
-		}
-		// Newest first, 1000 per page, so a pod from this run is on the first page.
-		if err := r.call(ctx, http.MethodGet, "/pods", "", nil, &list); err != nil {
+		ids, err := r.matchingPods(ctx, name)
+		if err != nil {
 			return err
 		}
-		found := false
-		for _, pod := range list.Pods {
-			if pod.Name != name || pod.Status == "TERMINATED" {
-				continue
-			}
-			found = true
-			var status *runpodError
-			if err := r.call(ctx, http.MethodDelete, "/pods/"+pod.ID, "", nil, nil); err != nil &&
-				(!errors.As(err, &status) || status.code != http.StatusNotFound) {
-				return fmt.Errorf("pod %s: %w", pod.ID, err)
-			}
-		}
-		if !found {
+		if len(ids) == 0 {
 			return nil
 		}
+		for _, id := range ids {
+			var status *runpodError
+			if err := r.call(ctx, http.MethodDelete, "/pods/"+id, "", nil, nil); err != nil &&
+				(!errors.As(err, &status) || status.code != http.StatusNotFound) {
+				return fmt.Errorf("pod %s: %w", id, err)
+			}
+		}
+
 		if err := sleep(ctx, runpodPollDelay); err != nil {
 			return err
 		}

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -366,42 +368,88 @@ func (g *GitHubRunner) stopWhenIdle(ctx context.Context, stop context.CancelFunc
 	}
 }
 
-// queuedJobs lists the queued jobs of runs that are queued or in progress.
-// Later jobs of a run are queued while the run is in progress.
+// queuedJobs scans both run states. A run changing state between pages
+// must not cause two machines to be allocated for one job.
 func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
 	var jobs []githubJob
+	var failures error
+	seenJobs := map[int64]bool{}
+	seenRuns := map[int64]bool{}
 	for _, status := range []string{"queued", "in_progress"} {
-		var runs struct {
-			Runs []struct {
-				ID   int64 `json:"id"`
-				Head struct {
-					Name string `json:"full_name"`
-				} `json:"head_repository"`
-			} `json:"workflow_runs"`
-		}
-		// shortcut: first 100 runs and 100 jobs each, add paging when a repository queues more at once.
-		if err := g.call(ctx, http.MethodGet, "/actions/runs?per_page=100&status="+status, nil, &runs); err != nil {
-			return jobs, err
-		}
-		for _, run := range runs.Runs {
-			// A pull request from a fork runs the fork's code, which must not get a machine.
-			if !strings.EqualFold(run.Head.Name, g.Repo) {
-				continue
+		for page := "/actions/runs?per_page=100&status=" + status; page != ""; {
+			var runs struct {
+				Runs []struct {
+					ID   int64 `json:"id"`
+					Head struct {
+						Name string `json:"full_name"`
+					} `json:"head_repository"`
+				} `json:"workflow_runs"`
 			}
-			var list struct {
-				Jobs []githubJob `json:"jobs"`
+			next, err := g.nextPage(ctx, page, &runs)
+			if err != nil {
+				failures = errors.Join(failures, err)
+				break
 			}
-			if err := g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/runs/%d/jobs?per_page=100", run.ID), nil, &list); err != nil {
-				return jobs, err
-			}
-			for _, job := range list.Jobs {
-				if job.Status == "queued" {
-					jobs = append(jobs, job)
+			page = next
+			for _, run := range runs.Runs {
+				if seenRuns[run.ID] || !strings.EqualFold(run.Head.Name, g.Repo) {
+					continue
+				}
+				seenRuns[run.ID] = true
+				for path := fmt.Sprintf("/actions/runs/%d/jobs?per_page=100", run.ID); path != ""; {
+					var list struct {
+						Jobs []githubJob `json:"jobs"`
+					}
+					next, err := g.nextPage(ctx, path, &list)
+					if err != nil {
+						failures = errors.Join(failures, err)
+						break
+					}
+					path = next
+					for _, job := range list.Jobs {
+						if job.Status == "queued" && !seenJobs[job.ID] {
+							jobs = append(jobs, job)
+							seenJobs[job.ID] = true
+						}
+					}
 				}
 			}
 		}
 	}
-	return jobs, nil
+	return jobs, failures
+}
+
+// nextPage keeps the endpoint and filters fixed, advancing only the page
+// number from GitHub's pagination link.
+func (g *GitHubRunner) nextPage(ctx context.Context, path string, out any) (string, error) {
+	var links string
+	if err := g.request(ctx, http.MethodGet, path, nil, out, &links); err != nil {
+		return "", err
+	}
+	for part := range strings.SplitSeq(links, ",") {
+		target, rel, ok := strings.Cut(part, ";")
+		if !ok || !strings.Contains(rel, `rel="next"`) {
+			continue
+		}
+		u, err := url.Parse(strings.Trim(strings.TrimSpace(target), "<>"))
+		if err != nil {
+			return "", err
+		}
+		current, err := url.Parse(path)
+		if err != nil {
+			return "", err
+		}
+		query := current.Query()
+		prev, _ := strconv.Atoi(query.Get("page"))
+		next, err := strconv.Atoi(u.Query().Get("page"))
+		if err != nil || next <= max(prev, 1) {
+			return "", fmt.Errorf("GitHub pagination failed to advance for %s", path)
+		}
+		query.Set("page", strconv.Itoa(next))
+		current.RawQuery = query.Encode()
+		return current.String(), nil
+	}
+	return "", nil
 }
 
 func (g *GitHubRunner) runnerDownload(ctx context.Context, system string) (string, error) {
@@ -431,6 +479,9 @@ func (e *githubError) Error() string {
 }
 
 func (g *GitHubRunner) call(ctx context.Context, method, path string, in, out any) error {
+	return g.request(ctx, method, path, in, out, nil)
+}
+func (g *GitHubRunner) request(ctx context.Context, method, path string, in, out any, links *string) error {
 	base := g.url
 	if base == "" {
 		base = githubAPI
@@ -465,6 +516,9 @@ func (g *GitHubRunner) call(ctx context.Context, method, path string, in, out an
 		}
 		_ = json.Unmarshal(data, &problem)
 		return &githubError{code: resp.StatusCode, detail: problem.Message}
+	}
+	if links != nil {
+		*links = strings.Join(resp.Header.Values("Link"), ",")
 	}
 	if out == nil {
 		return nil
