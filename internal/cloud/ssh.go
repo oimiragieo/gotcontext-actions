@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-git/go-billy/v5/helper/polyfill"
@@ -261,30 +262,53 @@ func (r *remote) cache(ctx context.Context, o Options) ([]string, func()) {
 		common.Logger(ctx).Warnf("actions/cache content is lost with the machine, the cache server did not start: %v", err)
 		return o.Args, func() {}
 	}
+	left := new(atomic.Int64)
+	left.Store(maxCacheBytes)
 	go func() {
 		for {
 			conn, err := l.Accept()
 			if err != nil {
 				return
 			}
-			go pipe(conn, addr)
+			go pipe(conn, addr, left)
 		}
 	}()
 	return append(args, o.Args...), func() {
 		l.Close()
 		stop()
+		if left.Load() < 0 {
+			common.Logger(ctx).Warnf("The run sent more than %d bytes to the cache on this computer, the rest was refused", maxCacheBytes)
+		}
 	}
 }
 
-// pipe connects conn to addr until either side closes.
-func pipe(conn net.Conn, addr string) {
+// maxCacheBytes limits what the machines of one run can send to the cache on
+// this computer, because workflow code controls it.
+var maxCacheBytes int64 = 20 << 30
+
+// budgetReader fails once the readers that share left have read more than it held.
+type budgetReader struct {
+	r    io.Reader
+	left *atomic.Int64
+}
+
+func (b *budgetReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if b.left.Add(-int64(n)) < 0 {
+		return 0, errors.New("over the cache limit")
+	}
+	return n, err
+}
+
+// pipe connects conn to addr until either side closes or left is used up.
+func pipe(conn net.Conn, addr string, left *atomic.Int64) {
 	defer conn.Close()
 	local, err := net.Dial("tcp", addr)
 	if err != nil {
 		return
 	}
 	go func() {
-		_, _ = io.Copy(local, conn)
+		_, _ = io.Copy(local, &budgetReader{r: conn, left: left})
 		local.Close()
 	}()
 	_, _ = io.Copy(conn, local)

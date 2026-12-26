@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -159,9 +160,11 @@ func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run cloud
 		return err
 	}
 	if !input.noCacheServer && run.envs["ACTIONS_CACHE_URL"] == "" && input.cloud.github == "" {
-		// The cache server of local runs, so actions/cache content outlives the machine.
+		// One store per repository, apart from the store of local runs: workflow
+		// code on the machine can replace what is in it.
+		store := filepath.Join(input.cacheServerPath, "cloud", fmt.Sprintf("%x", sha256.Sum256([]byte(run.envs["GITHUB_REPOSITORY"])))[:16])
 		options.Cache = func(url string) (string, []string, func(), error) {
-			handler, err := artifactcache.StartHandler(input.cacheServerPath, url, "127.0.0.1", 0, common.Logger(ctx))
+			handler, err := artifactcache.StartHandler(store, url, "127.0.0.1", 0, common.Logger(ctx))
 			if err != nil {
 				return "", nil, nil, err
 			}

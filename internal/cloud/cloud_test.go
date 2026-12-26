@@ -303,6 +303,21 @@ func TestRunTunnelsTheCacheServer(t *testing.T) {
 	assert.True(t, stopped)
 }
 
+func TestRunLimitsWhatTheMachineSendsToTheCache(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("from-this-computer"))
+	}))
+	defer local.Close()
+	maxCacheBytes = 1
+	defer func() { maxCacheBytes = 20 << 30 }()
+	p := &fakeProvider{cache: func(url string) (string, []string, func(), error) {
+		return local.Listener.Addr().String(), []string{url}, func() {}, nil
+	}}
+	out, _, err := runOnFake(context.Background(), t, p, `curl -fsS -m 10 "$1"`)
+	require.ErrorContains(t, err, "exit status")
+	assert.NotContains(t, out, "from-this-computer")
+}
+
 func TestRunRetriesAfterALostMachine(t *testing.T) {
 	p := &fakeProvider{retries: 1}
 	time.AfterFunc(time.Second, p.dropConnections)
