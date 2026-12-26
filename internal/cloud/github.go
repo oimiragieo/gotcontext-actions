@@ -75,6 +75,37 @@ export RUNNER_ALLOW_RUNASROOT=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 ACTIONS_
 rm ../jitconfig
 exec ./run.sh`
 
+// windowsRunnerScript is PowerShell. Its hook follows githubHook: it lets a
+// job through only when the event is readable and is not a pull request of
+// another repository.
+const windowsRunnerScript = `$ProgressPreference = 'SilentlyContinue'
+New-Item -ItemType Directory -Force r | Out-Null
+Set-Location r
+curl.exe -fsSL -o r.zip %s
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+tar.exe -xf r.zip
+Remove-Item r.zip
+Set-Content -Path job-started.ps1 -Value @'
+$ErrorActionPreference = 'Stop'
+try {
+  $e = Get-Content -Raw -LiteralPath $env:GITHUB_EVENT_PATH | ConvertFrom-Json
+  if (-not $e) { throw 'no event' }
+  $pr = $e.pull_request
+  if (-not $pr) { exit 0 }
+  if ($pr.head.repo.full_name -and $pr.head.repo.full_name -ieq $env:GITHUB_REPOSITORY) { exit 0 }
+  Write-Host 'gotcontext-actions: pull requests from forks do not run on these machines'
+} catch {}
+Get-Process | Where-Object { $_.ProcessName -like 'Runner.*' } | Stop-Process -Force
+Start-Sleep 60
+exit 1
+'@
+$env:ACTIONS_RUNNER_HOOK_JOB_STARTED = "$PWD\job-started.ps1"
+$env:ACTIONS_RUNNER_INPUT_JITCONFIG = Get-Content -Raw ..\jitconfig
+Remove-Item ..\jitconfig
+& .\run.cmd
+exit $LASTEXITCODE
+`
+
 // GitHubRunner starts a machine with GitHub's own runner for each queued job
 // of a repository, and deletes the machine when the job is over.
 type GitHubRunner struct {
@@ -104,12 +135,29 @@ type githubJob struct {
 
 // Labels are the runs-on labels a job needs to be picked up.
 func (g *GitHubRunner) Labels() []string {
-	return []string{"self-hosted", "linux", "x64", Label, g.Kind}
+	return g.labels(false)
+}
+
+func (g *GitHubRunner) labels(windows bool) []string {
+	system := "linux"
+	if windows {
+		system = "windows"
+	}
+	return []string{"self-hosted", system, "x64", Label, g.Kind}
+}
+
+// isWindows reports whether a job asks for a Windows machine, which only gcp has.
+func isWindows(labels []string) bool {
+	return slices.ContainsFunc(labels, func(label string) bool { return strings.EqualFold(label, "windows") })
 }
 
 // wants reports whether a job asks for this tool and for nothing it lacks.
 func (g *GitHubRunner) wants(labels []string) bool {
-	own := g.Labels()
+	windows := isWindows(labels)
+	if windows && g.Kind != GCP {
+		return false
+	}
+	own := g.labels(windows)
 	asked := false
 	for _, label := range labels {
 		label = strings.ToLower(label)
@@ -182,10 +230,17 @@ func (g *GitHubRunner) Serve(ctx context.Context) error {
 func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 	logger := common.Logger(ctx)
 	script := g.script
+	windows := isWindows(job.Labels)
 	switch {
 	case script != "":
+	case windows:
+		url, err := g.runnerDownload(ctx, "win")
+		if err != nil {
+			return err
+		}
+		script = fmt.Sprintf(windowsRunnerScript, psQuote(url))
 	case g.Kind == RunPod:
-		url, err := g.runnerDownload(ctx)
+		url, err := g.runnerDownload(ctx, "linux")
 		if err != nil {
 			return err
 		}
@@ -205,7 +260,7 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 		"name":            fmt.Sprintf("gca-%d-%d", job.ID, time.Now().UnixNano()),
 		"runner_group_id": 1,
 		// All of them: GitHub does not add self-hosted to a runner registered this way.
-		"labels": g.Labels(),
+		"labels": g.labels(windows),
 	}, &jit)
 	if err != nil {
 		return fmt.Errorf("register a runner: %w", err)
@@ -224,9 +279,11 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob) error {
 	}()
 
 	var machine string
+	m := g.Machine
+	m.Windows = windows
 	err = Run(runCtx, Options{
 		Provider: g.NewProvider(),
-		Machine:  g.Machine,
+		Machine:  m,
 		Files:    map[string][]byte{"jitconfig": []byte(jit.Config)},
 		Script:   script,
 		Started: func(name string) {
@@ -337,7 +394,7 @@ func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
 	return jobs, nil
 }
 
-func (g *GitHubRunner) runnerDownload(ctx context.Context) (string, error) {
+func (g *GitHubRunner) runnerDownload(ctx context.Context, system string) (string, error) {
 	var downloads []struct {
 		OS   string `json:"os"`
 		Arch string `json:"architecture"`
@@ -347,11 +404,11 @@ func (g *GitHubRunner) runnerDownload(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, d := range downloads {
-		if d.OS == "linux" && d.Arch == "x64" {
+		if d.OS == system && d.Arch == "x64" {
 			return d.URL, nil
 		}
 	}
-	return "", errors.New("GitHub lists no linux x64 runner download")
+	return "", fmt.Errorf("GitHub lists no %s x64 runner download", system)
 }
 
 type githubError struct {

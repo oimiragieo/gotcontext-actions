@@ -109,6 +109,28 @@ default project. Use one unit per repository and per cloud.
 Use a repository you trust the contributors of. Anyone who can start a
 workflow there runs code on your cloud machines.
 
+### Windows jobs
+
+On gcp, a job that also asks for `windows` gets a Windows Server 2022 spot VM:
+
+```yaml
+jobs:
+  test:
+    runs-on: [self-hosted, gotcontext-actions, gcp, windows]
+```
+
+- The VM is a plain Windows Server Core image. It has PowerShell 5.1, `curl`
+  and `tar`, and nothing else: no Git, no Visual Studio, no Docker. Steps
+  such as `actions/checkout` and `actions/setup-go` work, because they bring
+  what they need. Use `shell: powershell`, there is no `pwsh`.
+- It takes about two minutes until the VM answers, against half a minute for
+  Linux.
+- Google bills the Windows licence per vCPU on top of the spot price. With
+  the default `e2-standard-4` that is about $0.24 an hour in all.
+- SSH on Windows VMs is a preview feature of Compute Engine.
+- Only `--cloud-github` starts Windows machines. `--cloud gcp` from the
+  command line and runpod are Linux only.
+
 ## Choosing a provider
 
 | | `--cloud gcp` | `--cloud runpod` |

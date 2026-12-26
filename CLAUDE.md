@@ -53,5 +53,7 @@ testify; fixtures under `internal/runner/testdata/` (vendored action `node_modul
 - Container-Optimized OS mounts `/home`, `/var` and `/tmp` noexec; the run directory is under `/var/lib/google`. cloud-init `ssh_keys` does not set the host key there, the startup script does.
 - Runpod: REST API v2 at `https://api.runpod.io/v2` (v1 is gone). Pods are containers without Docker, so jobs run with `-self-hosted`.
 - `actions/cache` content of a CLI cloud run is stored on the client: `Options.Cache` starts the cache server locally and `remote.cache` forwards a port of the machine to it, on `Endpoint.Bridge` where there is one (gcp: Docker's bridge address, opened by the startup script) so `container:` jobs reach it. Keep it optional; a refused forward only warns.
+- Windows machines (`Machine.Windows`, gcp, `--cloud-github` only) run PowerShell that arrives on standard input. The startup script stops sshd before it writes the host key: sshd reads the key per connection, and a restart afterwards cut off the first session without an error, in two of four live runs.
+- The Windows job-started hook needs `$ErrorActionPreference = 'Stop'`; without it a missing event file let the job through.
 - Live cloud tests cost money and are not in CI. Unit tests use an in-process SSH server (`internal/cloud/cloud_test.go`) and skip on Windows.
 

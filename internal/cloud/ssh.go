@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -145,6 +146,44 @@ func (r *remote) exec(ctx context.Context, script string, stdin io.Reader, stdou
 		command = "sudo " + command
 	}
 	return session.Run(command)
+}
+
+// start runs o.Script, or the runner when there is none, after the upload.
+func (r *remote) start(ctx context.Context, o Options) error {
+	if o.Script != "" {
+		return r.exec(ctx, "cd "+quote(r.root)+"; "+o.Script, nil, o.Stdout)
+	}
+	args, stop := r.cache(ctx, o)
+	defer stop()
+	return r.run(ctx, args)
+}
+
+// powershell runs o.Script on a Windows machine, in its root directory and
+// after writing o.Files there. All of it arrives on standard input, so that
+// the files are in no process list.
+func (r *remote) powershell(ctx context.Context, o Options) error {
+	var script strings.Builder
+	fmt.Fprintf(&script, "$ErrorActionPreference = 'Stop'\nNew-Item -ItemType Directory -Force %[1]s | Out-Null\nSet-Location %[1]s\n", psQuote(r.root))
+	for name, content := range o.Files {
+		fmt.Fprintf(&script, "[IO.File]::WriteAllBytes((Join-Path $PWD %s), [Convert]::FromBase64String('%s'))\n",
+			psQuote(name), base64.StdEncoding.EncodeToString(content))
+	}
+	script.WriteString(o.Script)
+
+	session, err := r.client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	defer context.AfterFunc(ctx, func() { r.client.Close() })()
+	session.Stdin = strings.NewReader(script.String())
+	session.Stdout = r.stdout
+	session.Stderr = r.stderr
+	return session.Run(`powershell -NoProfile -NonInteractive -Command "iex ([Console]::In.ReadToEnd())"`)
+}
+
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func (r *remote) upload(ctx context.Context, o Options) error {

@@ -46,6 +46,7 @@ type Machine struct {
 	MaxDuration time.Duration // the provider deletes the machine after this, even if this process is gone
 	HostKey     []byte        // PEM private key the machine's SSH server must use
 	LoginKey    string        // authorized_keys line allowed to log in
+	Windows     bool          // a Windows machine, which only runs Options.Script, as PowerShell
 }
 
 // Endpoint is how to reach a created machine.
@@ -55,7 +56,8 @@ type Endpoint struct {
 	Root string // directory for the run, on a filesystem that allows executables
 	// Bridge is an address of the machine that its containers can reach and
 	// other machines cannot, where sshd accepts a forwarded port. Empty for none.
-	Bridge string
+	Bridge  string
+	Windows bool // commands are PowerShell
 }
 
 // Provider creates and deletes machines.
@@ -111,6 +113,9 @@ func runOnce(ctx context.Context, o Options) (err error) {
 	if o.Machine.MaxDuration < minDuration {
 		return fmt.Errorf("the maximum cloud duration must be at least %s, got %s", minDuration, o.Machine.MaxDuration)
 	}
+	if o.Machine.Windows && o.Script == "" {
+		return errors.New("a Windows cloud machine only runs the jobs of --cloud-github")
+	}
 	if o.ArtifactDir != "" && !runID.MatchString(o.RunID) {
 		return fmt.Errorf("GITHUB_RUN_ID %q must consist of letters, digits, _ and - to fetch artifacts", o.RunID)
 	}
@@ -158,16 +163,14 @@ func runOnce(ctx context.Context, o Options) (err error) {
 
 	root := ep.Root
 	r := &remote{client: client, root: root, sudo: ep.User != "root", bridge: ep.Bridge, stdout: o.Stdout, stderr: o.Stderr}
-	if err := r.upload(runCtx, o); err != nil {
-		return explain(ctx, runCtx, fmt.Errorf("upload to cloud machine: %w", err))
-	}
 	var runErr error
-	if o.Script != "" {
-		runErr = r.exec(runCtx, "cd "+quote(root)+"; "+o.Script, nil, o.Stdout)
+	if ep.Windows {
+		runErr = r.powershell(runCtx, o)
 	} else {
-		args, stop := r.cache(runCtx, o)
-		runErr = r.run(runCtx, args)
-		stop()
+		if err := r.upload(runCtx, o); err != nil {
+			return explain(ctx, runCtx, fmt.Errorf("upload to cloud machine: %w", err))
+		}
+		runErr = r.start(runCtx, o)
 	}
 	var exit *ssh.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {

@@ -23,6 +23,9 @@ func TestGitHubRunnerWants(t *testing.T) {
 	assert.False(t, g.wants([]string{"ubuntu-latest"}))
 	assert.False(t, g.wants([]string{"self-hosted"}), "other self-hosted runners' jobs are not ours")
 	assert.False(t, g.wants([]string{"self-hosted", "gotcontext-actions", "runpod"}))
+	assert.True(t, g.wants([]string{"self-hosted", "Windows", "gotcontext-actions", "gcp"}))
+	assert.False(t, g.wants([]string{"self-hosted", "windows", "linux", "gotcontext-actions"}))
+	assert.False(t, (&GitHubRunner{Kind: RunPod}).wants([]string{"self-hosted", "windows", "gotcontext-actions"}), "runpod has no Windows")
 	assert.False(t, g.wants([]string{"self-hosted", "gotcontext-actions", "gpu"}))
 }
 

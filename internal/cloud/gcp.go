@@ -21,7 +21,8 @@ const (
 	gcpDiskGB      = 50
 	gcpUser        = "runner"
 	// /var/lib/google is one of the few paths mounted executable on Container-Optimized OS.
-	gcpRoot = "/var/lib/google/gotcontext-actions"
+	gcpRoot        = "/var/lib/google/gotcontext-actions"
+	gcpWindowsRoot = `C:\gca`
 )
 
 // gcpBridge is Docker's default bridge address, which no other machine can reach.
@@ -42,6 +43,20 @@ sed -i '1i GatewayPorts clientspecified' /etc/ssh/sshd_config
 systemctl restart sshd
 iptables -w -I INPUT -i docker0 -p tcp -j ACCEPT
 iptables -w -I INPUT -i br-+ -p tcp -j ACCEPT
+`
+
+// gcpWindowsStartup does the same on Windows, where the SSH server is only
+// installed during the first start.
+const gcpWindowsStartup = `$ErrorActionPreference = 'Stop'
+$f = 'C:\ProgramData\ssh\ssh_host_ecdsa_key'
+for ($i = 0; $i -lt 150 -and -not (Get-Service sshd -ErrorAction SilentlyContinue); $i++) { Start-Sleep 2 }
+# Stopped first: sshd reads the key for each connection, and a restart cuts off one that came in between.
+Stop-Service sshd
+New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+[IO.File]::WriteAllBytes($f, [Convert]::FromBase64String('%s'))
+icacls $f /inheritance:r /grant 'NT AUTHORITY\SYSTEM:F' 'BUILTIN\Administrators:F' | Out-Null
+Remove-Item "$f.pub" -ErrorAction SilentlyContinue
+Start-Service sshd
 `
 
 // GCPProvider runs spot virtual machines through the gcloud CLI, which
@@ -89,11 +104,32 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 		return Endpoint{}, err
 	}
 	defer os.RemoveAll(dir)
-	startup := filepath.Join(dir, "startup.sh")
-	if err := os.WriteFile(startup, fmt.Appendf(nil, gcpStartup, base64.StdEncoding.EncodeToString(m.HostKey)), 0o600); err != nil {
+	startup := filepath.Join(dir, "startup")
+	keys := filepath.Join(dir, "ssh-keys")
+	script := gcpStartup
+	ep := Endpoint{User: gcpUser, Root: gcpRoot, Bridge: gcpBridge}
+	image := []string{
+		"--image-family=cos-stable", "--image-project=cos-cloud",
+		"--metadata=enable-oslogin=FALSE,block-project-ssh-keys=TRUE",
+		"--metadata-from-file=startup-script=" + startup + ",ssh-keys=" + keys,
+	}
+	if m.Windows {
+		// The image has no SSH server. This installs it during the first start.
+		specialize := filepath.Join(dir, "specialize.cmd")
+		if err := os.WriteFile(specialize, []byte("googet -noconfirm=true install google-compute-engine-ssh"), 0o600); err != nil {
+			return Endpoint{}, err
+		}
+		script = gcpWindowsStartup
+		ep = Endpoint{User: gcpUser, Root: gcpWindowsRoot, Windows: true}
+		image = []string{
+			"--image-family=windows-2022-core", "--image-project=windows-cloud",
+			"--metadata=enable-oslogin=FALSE,block-project-ssh-keys=TRUE,enable-windows-ssh=TRUE",
+			"--metadata-from-file=windows-startup-script-ps1=" + startup + ",ssh-keys=" + keys + ",sysprep-specialize-script-cmd=" + specialize,
+		}
+	}
+	if err := os.WriteFile(startup, fmt.Appendf(nil, script, base64.StdEncoding.EncodeToString(m.HostKey)), 0o600); err != nil {
 		return Endpoint{}, err
 	}
-	keys := filepath.Join(dir, "ssh-keys")
 	if err := os.WriteFile(keys, []byte(gcpUser+":"+m.LoginKey), 0o600); err != nil {
 		return Endpoint{}, err
 	}
@@ -117,20 +153,19 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 			"--provisioning-model=SPOT",
 			"--instance-termination-action=DELETE",
 			fmt.Sprintf("--max-run-duration=%ds", int(m.MaxDuration.Seconds())),
-			"--image-family=cos-stable",
-			"--image-project=cos-cloud",
+			image[0], image[1],
 			fmt.Sprintf("--boot-disk-size=%dGB", m.DiskGB),
 			"--boot-disk-type=pd-balanced",
 			"--labels="+Label+"=ephemeral",
 			// Workflow code must not reach the project through the metadata server.
 			"--no-service-account", "--no-scopes",
-			"--metadata=enable-oslogin=FALSE,block-project-ssh-keys=TRUE",
-			"--metadata-from-file=startup-script="+startup+",ssh-keys="+keys,
+			image[2], image[3],
 			"--format=json",
 		)
 		if err == nil {
 			ip, err := gcpAddress(out)
-			return Endpoint{Addr: ip + ":22", User: gcpUser, Root: gcpRoot, Bridge: gcpBridge}, err
+			ep.Addr = ip + ":22"
+			return ep, err
 		}
 		if !gcpNoCapacity(err) {
 			break
