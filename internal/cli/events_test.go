@@ -19,7 +19,11 @@ func TestEventPayloadSelection(t *testing.T) {
 		{"tag", "push", `{"ref":"refs/tags/main"}`, false},
 		{"no paths", "push", `{"ref":"refs/heads/main"}`, true},
 		{"incomplete", "push", `{"size":2,"commits":[{"added":["README.md"]}]}`, true},
-		{"excluded", "push", `{"ref":"refs/heads/main","commits":[{"added":["src/docs/a.md"]}]}`, false},
+		{"no count or head", "push", `{"commits":[{"added":["README.md"],"removed":[],"modified":[]}]}`, true},
+		{"missing files", "push", `{"size":1,"commits":[{"added":["README.md"]}]}`, true},
+		{"missing head", "push", `{"after":"second","commits":[{"id":"first","added":[],"removed":[],"modified":["README.md"]}]}`, true},
+		{"complete webhook", "push", `{"before":"first","after":"second","commits":[{"id":"second","added":[],"removed":[],"modified":["README.md"]}]}`, false},
+		{"excluded", "push", `{"ref":"refs/heads/main","size":1,"commits":[{"added":["src/docs/a.md"],"modified":[],"removed":[]}]}`, false},
 		{"removed", "push", `{"ref":"refs/heads/main","commits":[{"removed":["src/main.go"]}]}`, true},
 		{"pr type", "pull_request", `{"action":"closed","pull_request":{"base":{"ref":"main"}}}`, false},
 		{"pr base", "pull_request", `{"action":"opened","pull_request":{"base":{"ref":"dev"},"head":{"ref":"main"}}}`, false},
@@ -52,8 +56,8 @@ func TestEventPayloadIgnore(t *testing.T) {
 		{"tag ignores paths", `{"ref":"refs/tags/v1","commits":[{"modified":["docs/index"]}]}`, true},
 		{"tag rejected", `{"ref":"refs/tags/test"}`, false},
 		{"branch ignored", `{"ref":"refs/heads/old/stale"}`, false},
-		{"all files ignored", `{"ref":"refs/heads/main","commits":[{"added":["docs/a","docs/b"]}]}`, false},
-		{"one file included", `{"ref":"refs/heads/main","commits":[{"added":["docs/a","main.go"]}]}`, true},
+		{"all files ignored", `{"ref":"refs/heads/main","size":1,"commits":[{"added":["docs/a","docs/b"],"removed":[],"modified":[]}]}`, false},
+		{"one file included", `{"ref":"refs/heads/main","size":1,"commits":[{"added":["docs/a","main.go"],"removed":[],"modified":[]}]}`, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			event := filepath.Join(t.TempDir(), "event.json")

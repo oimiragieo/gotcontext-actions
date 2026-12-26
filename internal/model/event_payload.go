@@ -21,8 +21,12 @@ type EventPayload struct {
 	MergeGroup struct {
 		BaseRef string `json:"base_ref"`
 	} `json:"merge_group"`
-	Size    *int
-	Commits []struct{ Added, Removed, Modified []string }
+	Size          *int
+	Before, After string
+	Commits       []struct {
+		ID                       string
+		Added, Removed, Modified []string
+	}
 }
 
 type eventFilters map[string]any
@@ -130,9 +134,17 @@ func (e *EventPayload) changedPaths() ([]string, bool) {
 	if len(e.Commits) == 0 || len(e.Commits) > 1000 || (e.Size != nil && *e.Size != len(e.Commits)) {
 		return nil, false
 	}
+	// Push webhooks need not contain size. In its absence require both
+	// endpoints and the advertised head before excluding a local workflow.
+	if e.Size == nil && (e.Before == "" || e.After == "") {
+		return nil, false
+	}
+	if e.After != "" && e.Commits[len(e.Commits)-1].ID != e.After {
+		return nil, false
+	}
 	var files []string
 	for _, commit := range e.Commits {
-		if commit.Added == nil && commit.Removed == nil && commit.Modified == nil {
+		if commit.Added == nil || commit.Removed == nil || commit.Modified == nil {
 			return nil, false
 		}
 		files = append(files, commit.Added...)
