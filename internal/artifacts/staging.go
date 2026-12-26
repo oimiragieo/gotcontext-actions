@@ -54,13 +54,20 @@ func writeUpload(root *os.Root, path string, body io.Reader) error {
 	return stageFile(root, path, func(f *os.File) error { _, err := io.Copy(f, body); return err })
 }
 
-func stageFile(root *os.Root, path string, write func(*os.File) error) error {
+func stageFile(root *os.Root, path string, write func(*os.File) error) (err error) {
 	tmp := filepath.Join(filepath.Dir(path), ".upload-"+rand.Text())
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	defer root.Remove(tmp)
+	defer func() {
+		// Successful rename consumes the staging path. Only roll back failed writes.
+		if err != nil {
+			if removeErr := root.Remove(tmp); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove staged file: %w", removeErr))
+			}
+		}
+	}()
 	err = write(f)
 	if err == nil {
 		err = f.Sync()

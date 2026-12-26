@@ -50,7 +50,6 @@ func putBlock(root *os.Root, stage, id string, body io.Reader) error {
 		}
 		return root.Remove(stage)
 	})
-
 }
 
 func copyPart(root *os.Root, out *os.File, path string) error {

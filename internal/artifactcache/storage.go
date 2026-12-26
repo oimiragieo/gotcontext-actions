@@ -52,7 +52,7 @@ func (s *Storage) Exist(id uint64) (bool, error) {
 
 // writeStage never truncates a previously accepted chunk on failed retry.
 // Work in the reservation directory so garbage collection also covers crashes.
-func (s *Storage) writeStage(root *os.Root, id uint64, name string, write func(*os.File) error) error {
+func (s *Storage) writeStage(root *os.Root, id uint64, name string, write func(*os.File) error) (err error) {
 	dir := s.tempDir(id)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -62,7 +62,14 @@ func (s *Storage) writeStage(root *os.Root, id uint64, name string, write func(*
 	if err != nil {
 		return err
 	}
-	defer root.Remove(tmp)
+	defer func() {
+		// Successful rename consumes the staging path. Only roll back failed writes.
+		if err != nil {
+			if removeErr := root.Remove(tmp); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove staged file: %w", removeErr))
+			}
+		}
+	}()
 	err = write(f)
 	if err == nil {
 		err = f.Sync()
