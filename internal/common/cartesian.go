@@ -1,54 +1,83 @@
 package common
 
-// CartesianProduct takes map of lists and returns list of unique tuples
-func CartesianProduct(mapOfLists map[string][]interface{}) []map[string]interface{} {
-	listNames := make([]string, 0)
-	lists := make([][]interface{}, 0)
-	for k, v := range mapOfLists {
-		listNames = append(listNames, k)
-		lists = append(lists, v)
-	}
+import (
+	"cmp"
+	"iter"
+	"maps"
+	"reflect"
+	"slices"
+)
 
-	listCart := cartN(lists...)
-
-	rtn := make([]map[string]interface{}, 0)
-	for _, list := range listCart {
-		vMap := make(map[string]interface{})
-		for i, v := range list {
-			vMap[listNames[i]] = v
+// CartesianProduct yields independent tuples until the caller stops. No
+// product size is computed, even for products larger than the host int.
+func CartesianProduct(axes map[string][]any, excludes ...map[string]any) iter.Seq[map[string]any] {
+	return func(yield func(map[string]any) bool) {
+		if len(axes) == 0 {
+			return
 		}
-		rtn = append(rtn, vMap)
+		for _, values := range axes {
+			if len(values) == 0 {
+				return
+			}
+		}
+
+		// Visit constrained axes first. Check each exclude as soon as its last
+		// key is bound, skipping the entire subtree on a match.
+		weights := map[string]int{}
+		for _, rule := range excludes {
+			for key := range rule {
+				weights[key]++
+			}
+		}
+		keys := slices.Sorted(maps.Keys(axes))
+		slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(weights[b], weights[a]) })
+		positions := make(map[string]int, len(keys))
+		for i, key := range keys {
+			positions[key] = i
+		}
+		checks := make([][]map[string]any, len(keys))
+		for _, rule := range excludes {
+			last := 0
+			for key := range rule {
+				last = max(last, positions[key])
+			}
+			checks[last] = append(checks[last], rule)
+		}
+
+		tuple := make(map[string]any, len(keys))
+		next := make([]int, len(keys))
+		for depth := 0; depth >= 0; {
+			key := keys[depth]
+			if next[depth] == len(axes[key]) {
+				next[depth] = 0
+				depth--
+				continue
+			}
+			tuple[key] = axes[key][next[depth]]
+			next[depth]++
+			if excluded(tuple, checks[depth]) {
+				continue
+			}
+			if depth+1 < len(keys) {
+				depth++
+				continue
+			}
+			if !yield(maps.Clone(tuple)) {
+				return
+			}
+		}
 	}
-	return rtn
 }
 
-func cartN(a ...[]interface{}) [][]interface{} {
-	c := 1
-	for _, a := range a {
-		c *= len(a)
-	}
-	if c == 0 || len(a) == 0 {
-		return nil
-	}
-	p := make([][]interface{}, c)
-	b := make([]interface{}, c*len(a))
-	n := make([]int, len(a))
-	s := 0
-	for i := range p {
-		e := s + len(a)
-		pi := b[s:e]
-		p[i] = pi
-		s = e
-		for j, n := range n {
-			pi[j] = a[j][n]
-		}
-		for j := len(n) - 1; j >= 0; j-- {
-			n[j]++
-			if n[j] < len(a[j]) {
-				break
+func excluded(tuple map[string]any, rules []map[string]any) bool {
+Rules:
+	for _, rule := range rules {
+		for key, value := range rule {
+			if !reflect.DeepEqual(tuple[key], value) {
+				continue Rules
 			}
-			n[j] = 0
 		}
+		return true
 	}
-	return p
+	return false
 }

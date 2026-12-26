@@ -490,21 +490,17 @@ func (j *Job) GetMatrixes() ([]map[string]interface{}, error) {
 					}
 				}
 			}
-			matrixProduct := common.CartesianProduct(m)
-		MATRIX:
-			for _, matrix := range matrixProduct {
-				for _, exclude := range excludes {
-					if commonKeysMatch(matrix, exclude) {
-						log.Debugf("Skipping matrix '%v' due to exclude '%v'", matrix, exclude)
-						continue MATRIX
-					}
+			const maxMatrixJobs = 256
+			for matrix := range common.CartesianProduct(m, excludes...) {
+				if len(matrixes) == maxMatrixJobs {
+					return nil, fmt.Errorf("matrix exceeds %d jobs", maxMatrixJobs)
 				}
 				matrixes = append(matrixes, matrix)
 			}
 			for _, include := range includes {
 				matched := false
 				for _, matrix := range matrixes {
-					if commonKeysMatch2(matrix, include, m) {
+					if includeMatches(matrix, include, m) {
 						matched = true
 						log.Debugf("Adding include values '%v' to existing entry", include)
 						for k, v := range include {
@@ -513,6 +509,9 @@ func (j *Job) GetMatrixes() ([]map[string]interface{}, error) {
 					}
 				}
 				if !matched {
+					if len(matrixes)+len(extraIncludes) == maxMatrixJobs {
+						return nil, fmt.Errorf("matrix exceeds %d jobs", maxMatrixJobs)
+					}
 					extraIncludes = append(extraIncludes, include)
 				}
 			}
@@ -533,16 +532,7 @@ func (j *Job) GetMatrixes() ([]map[string]interface{}, error) {
 	return matrixes, nil
 }
 
-func commonKeysMatch(a map[string]interface{}, b map[string]interface{}) bool {
-	for aKey, aVal := range a {
-		if bVal, ok := b[aKey]; ok && !reflect.DeepEqual(aVal, bVal) {
-			return false
-		}
-	}
-	return true
-}
-
-func commonKeysMatch2(a map[string]interface{}, b map[string]interface{}, m map[string][]interface{}) bool {
+func includeMatches(a map[string]interface{}, b map[string]interface{}, m map[string][]interface{}) bool {
 	for aKey, aVal := range a {
 		_, useKey := m[aKey]
 		if bVal, ok := b[aKey]; useKey && ok && !reflect.DeepEqual(aVal, bVal) {

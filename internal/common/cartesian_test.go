@@ -1,6 +1,7 @@
 package common
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,7 @@ func TestCartesianProduct(t *testing.T) {
 		"baz": {false, true},
 	}
 
-	output := CartesianProduct(input)
+	output := slices.Collect(CartesianProduct(input))
 	assert.Len(output, 24)
 
 	for _, v := range output {
@@ -30,10 +31,10 @@ func TestCartesianProduct(t *testing.T) {
 		"bar": {},
 		"baz": {false, true},
 	}
-	output = CartesianProduct(input)
+	output = slices.Collect(CartesianProduct(input))
 	assert.Len(output, 0)
 
 	input = map[string][]interface{}{}
-	output = CartesianProduct(input)
+	output = slices.Collect(CartesianProduct(input))
 	assert.Len(output, 0)
 }
