@@ -37,8 +37,15 @@ func TestBlockListOrderAndRetry(t *testing.T) {
 	post("FinalizeArtifact", finalize, 400)
 	put("blocklist", list, 201)
 	put("blocklist", list, 201)
+	// The response to a successful PUT may be lost, causing a late replay.
+	put("block&blockid=YQ%3D%3D", "ab", 201)
 	post("FinalizeArtifact", finalize, 200)
 	data, err := os.ReadFile(filepath.Join(base, "7", "art", "art.zip"))
 	require.NoError(t, err)
 	require.Equal(t, "abcd", string(data))
+	signed := GetSignedArtifactURLResponse{}
+	require.NoError(t, protojson.Unmarshal([]byte(post("GetSignedArtifactURL", `{"workflowRunBackendId":"7","workflowJobRunBackendId":"7","name":"art"}`, 200)), &signed))
+	status, payload := doRequest(t, "GET", signed.SignedUrl, "", "")
+	require.Equal(t, 200, status)
+	require.Equal(t, "abcd", payload)
 }

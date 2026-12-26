@@ -26,11 +26,31 @@ func putBlock(root *os.Root, stage, id string, body io.Reader) error {
 	if err := root.MkdirAll(blocksDir(stage), 0o755); err != nil {
 		return err
 	}
-	// A previous block list is stale until the client submits it again.
-	if err := root.Remove(stage); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	path := blockPath(stage, id)
+	if _, err := root.Stat(stage); errors.Is(err, fs.ErrNotExist) {
+		return writeUpload(root, path, body)
+	} else if err != nil {
 		return err
 	}
-	return writeUpload(root, blockPath(stage, id), body)
+	// Preserve a committed list on late identical retries. A replacement
+	// requires another list, but only invalidate after receiving all bytes.
+	return stageFile(root, path, func(f *os.File) error {
+		if _, err := io.Copy(f, body); err != nil {
+			return err
+		}
+		prior, err := root.Open(path)
+		if err == nil {
+			defer prior.Close()
+			same, err := matchesUpload(prior, f, false)
+			if err != nil || same {
+				return err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return root.Remove(stage)
+	})
+
 }
 
 func copyPart(root *os.Root, out *os.File, path string) error {

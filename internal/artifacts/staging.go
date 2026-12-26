@@ -1,6 +1,7 @@
 package artifacts
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -55,7 +56,7 @@ func writeUpload(root *os.Root, path string, body io.Reader) error {
 
 func stageFile(root *os.Root, path string, write func(*os.File) error) error {
 	tmp := filepath.Join(filepath.Dir(path), ".upload-"+rand.Text())
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -93,4 +94,29 @@ func verifyUpload(root *os.Root, path string, req *FinalizeArtifactRequest) erro
 		}
 	}
 	return nil
+}
+
+// matchesUpload checks for an identical retry without buffering an entire
+// block in memory. A wildcard legacy range may already have a suffix.
+func matchesUpload(previous, staged *os.File, prefix bool) (bool, error) {
+	old, err := previous.Stat()
+	if err != nil {
+		return false, err
+	}
+	current, err := staged.Stat()
+	if err != nil {
+		return false, err
+	}
+	n := current.Size()
+	if old.Size() < n || (!prefix && old.Size() != n) {
+		return false, nil
+	}
+	a, b := sha256.New(), sha256.New()
+	if _, err := io.CopyN(a, previous, n); err != nil {
+		return false, err
+	}
+	if _, err := io.CopyN(b, io.NewSectionReader(staged, 0, n), n); err != nil {
+		return false, err
+	}
+	return bytes.Equal(a.Sum(nil), b.Sum(nil)), nil
 }
