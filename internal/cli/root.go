@@ -69,12 +69,12 @@ func createRootCommand(ctx context.Context, input *Input, version string) *cobra
 		SilenceUsage:     true,
 	}
 
-	rootCmd.Flags().BoolP("watch", "w", false, "watch the contents of the local repo and run when files change")
+	rootCmd.Flags().BoolVarP(&input.watch, "watch", "w", false, "watch the contents of the local repo and run when files change")
 	rootCmd.Flags().BoolVar(&input.validate, "validate", false, "validate workflows")
 	rootCmd.Flags().BoolVar(&input.strict, "strict", false, "use strict workflow schema")
-	rootCmd.Flags().BoolP("list", "l", false, "list workflows")
-	rootCmd.Flags().BoolP("graph", "g", false, "draw workflows")
-	rootCmd.Flags().StringP("job", "j", "", "run a specific job ID")
+	rootCmd.Flags().BoolVarP(&input.list, "list", "l", false, "list workflows")
+	rootCmd.Flags().BoolVarP(&input.graph, "graph", "g", false, "draw workflows")
+	rootCmd.Flags().StringVarP(&input.jobID, "job", "j", "", "run a specific job ID")
 	rootCmd.Flags().BoolP("bug-report", "", false, "Display system information for bug report")
 	rootCmd.Flags().BoolP("man-page", "", false, "Print a generated manual page to stdout")
 
@@ -425,6 +425,38 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			return nil
 		}
 
+		var eventData []byte
+		var payload *model.EventPayload
+		if input.eventPath != "" {
+			eventData, err = os.ReadFile(input.EventPath())
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(eventData, &payload); err != nil {
+				return fmt.Errorf("read event payload: %w", err)
+			}
+			if payload == nil {
+				return errors.New("event payload must be a JSON object")
+			}
+		}
+
+		plan, eventName, plannerErr := input.selectPlan(planner, args, payload)
+		if plan == nil {
+			return plannerErr
+		}
+		if input.list {
+			return errors.Join(printList(plan), plannerErr)
+		}
+		if input.graph {
+			return errors.Join(drawGraph(plan), plannerErr)
+		}
+		if len(plan.Stages) == 0 {
+			if plannerErr != nil {
+				return plannerErr
+			}
+			return errors.New("Could not find any stages to run. View the valid jobs with `gotcontext-actions --list`")
+		}
+
 		if input.cloud.provider != "" {
 			log.Debugf("Using %s instead of a local docker host", input.cloud.provider)
 		} else if ret, err := container.GetSocketAndHost(input.containerDaemonSocket); err != nil {
@@ -475,125 +507,6 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 
 		matrixes := parseMatrix(input.matrix)
 		log.Debugf("Evaluated matrix inclusions: %v", matrixes)
-
-		var eventData []byte
-		var payload *model.EventPayload
-		if input.eventPath != "" {
-			eventData, err = os.ReadFile(input.EventPath())
-			if err != nil {
-				return err
-			}
-			if err := json.Unmarshal(eventData, &payload); err != nil {
-				return fmt.Errorf("read event payload: %w", err)
-			}
-			if payload == nil {
-				return errors.New("event payload must be a JSON object")
-			}
-		}
-
-		jobID, err := cmd.Flags().GetString("job")
-		if err != nil {
-			return err
-		}
-
-		// check if we should just list the workflows
-		list, err := cmd.Flags().GetBool("list")
-		if err != nil {
-			return err
-		}
-
-		// check if we should just draw the graph
-		graph, err := cmd.Flags().GetBool("graph")
-		if err != nil {
-			return err
-		}
-
-		// collect all events from loaded workflows
-		events := planner.GetEvents()
-
-		// plan with filtered jobs - to be used for filtering only
-		var filterPlan *model.Plan
-
-		// Determine the event name to be filtered
-		var filterEventName string
-
-		if len(args) > 0 {
-			log.Debugf("Using first passed in arguments event for filtering: %s", args[0])
-			filterEventName = args[0]
-		} else if input.autodetectEvent && len(events) > 0 && len(events[0]) > 0 {
-			// set default event type to first event from many available
-			// this way user dont have to specify the event.
-			log.Debugf("Using first detected workflow event for filtering: %s", events[0])
-			filterEventName = events[0]
-		}
-
-		var plannerErr error
-		if jobID != "" {
-			log.Debugf("Preparing plan with a job: %s", jobID)
-			filterPlan, plannerErr = planner.PlanJob(jobID)
-		} else if filterEventName != "" {
-			log.Debugf("Preparing plan for a event: %s", filterEventName)
-			filterPlan, plannerErr = planner.PlanEventWithPayload(filterEventName, payload)
-		} else {
-			log.Debugf("Preparing plan with all jobs")
-			filterPlan, plannerErr = planner.PlanAll()
-		}
-		if filterPlan == nil && plannerErr != nil {
-			return plannerErr
-		}
-
-		if list {
-			err = printList(filterPlan)
-			if err != nil {
-				return err
-			}
-			return plannerErr
-		}
-
-		if graph {
-			err = drawGraph(filterPlan)
-			if err != nil {
-				return err
-			}
-			return plannerErr
-		}
-
-		// plan with triggered jobs
-		var plan *model.Plan
-
-		// Determine the event name to be triggered
-		var eventName string
-
-		if len(args) > 0 {
-			log.Debugf("Using first passed in arguments event: %s", args[0])
-			eventName = args[0]
-		} else if len(events) == 1 && len(events[0]) > 0 {
-			log.Debugf("Using the only detected workflow event: %s", events[0])
-			eventName = events[0]
-		} else if input.autodetectEvent && len(events) > 0 && len(events[0]) > 0 {
-			// set default event type to first event from many available
-			// this way user dont have to specify the event.
-			log.Debugf("Using first detected workflow event: %s", events[0])
-			eventName = events[0]
-		} else {
-			log.Debugf("Using default workflow event: push")
-			eventName = "push"
-		}
-
-		// build the plan for this run
-		if jobID != "" {
-			log.Debugf("Planning job: %s", jobID)
-			plan, plannerErr = planner.PlanJob(jobID)
-		} else {
-			log.Debugf("Planning jobs for event: %s", eventName)
-			plan, plannerErr = planner.PlanEventWithPayload(eventName, payload)
-		}
-		if plan == nil || len(plan.Stages) == 0 {
-			if plannerErr != nil {
-				return plannerErr
-			}
-			return errors.New("Could not find any stages to run. View the valid jobs with `gotcontext-actions --list`")
-		}
 
 		if input.cloud.provider != "" && !input.dryrun {
 			err := runInCloud(ctx, cmd, input, cloudRun{plan: plan, eventName: eventName, eventData: eventData, envs: envs, inputs: inputs, secrets: secrets, vars: vars})
@@ -759,9 +672,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		}
 
 		ctx = common.WithDryrun(ctx, input.dryrun)
-		if watch, err := cmd.Flags().GetBool("watch"); err != nil {
-			return err
-		} else if watch {
+		if input.watch {
 			err = watchAndRun(ctx, r.NewPlanExecutor(plan))
 			if err != nil {
 				return err

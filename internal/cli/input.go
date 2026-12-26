@@ -69,6 +69,8 @@ type Input struct {
 	useNewActionCache                  bool
 	localRepository                    []string
 	listOptions                        bool
+	list, graph, watch                 bool
+	jobID                              string
 	validate                           bool
 	strict                             bool
 	concurrentJobs                     int

@@ -55,3 +55,12 @@ func TestEmptyCloudPlan(t *testing.T) {
 	require.ErrorContains(t, err, "dependency graph")
 	require.NotContains(t, err.Error(), "invalid")
 }
+
+func TestInspectPlanSkipsRunSetup(t *testing.T) {
+	const workflow = "on: push\njobs: {build: {runs-on: linux, steps: [{run: echo}]}}"
+	for _, view := range []string{"--list", "--graph"} {
+		require.NoError(t, runWorkflowCommand(t, workflow, view, "--env=GITHUB_RUN_ID=invalid"))
+		require.NoError(t, runWorkflowCommand(t, workflow, view, "--env=GITHUB_RUN_ID=invalid", "-j", "build"))
+		require.ErrorContains(t, runWorkflowCommand(t, "on: push\njobs: {build: {runs-on: linux, needs: missing}}", view), "dependency graph")
+	}
+}
