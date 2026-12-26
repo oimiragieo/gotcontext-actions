@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"testing"
@@ -307,13 +308,9 @@ jobs:
 		workflow += fmt.Sprintf("\n      - name: %s\n        %s\n", name, echo)
 	}
 
-	file, err := os.Create("../../.github/workflows/test-expressions.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = file.WriteString(workflow)
-	if err != nil {
+	// Generated samples belong to this test, never to the checked-in CI workflows.
+	path := filepath.Join(t.TempDir(), "test-expressions.yml")
+	if err := os.WriteFile(path, []byte(workflow), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

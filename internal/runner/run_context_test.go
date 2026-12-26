@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -220,13 +221,9 @@ jobs:
 		}
 	}
 
-	file, err := os.Create("../../.github/workflows/test-if.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = file.WriteString(workflow)
-	if err != nil {
+	// Generated samples belong to this test, never to the checked-in CI workflows.
+	path := filepath.Join(t.TempDir(), "test-if.yml")
+	if err := os.WriteFile(path, []byte(workflow), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
