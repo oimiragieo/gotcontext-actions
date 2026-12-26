@@ -200,33 +200,53 @@ func serveGitHub(ctx context.Context, cmd *cobra.Command, input *Input) error {
 	if len(refused) > 0 || len(cmd.Flags().Args()) > 0 {
 		return fmt.Errorf("--cloud-github runs the jobs GitHub queues, so it takes no event and none of: %s", strings.Join(refused, ", "))
 	}
+	if cmd.Flags().Changed("cloud-retries") {
+		return errors.New("--cloud-retries applies to one-shot runs, not --cloud-github")
+	}
 	if c.runner != "" {
 		return errors.New("--cloud-runner does not apply to --cloud-github, which uses GitHub's own runner")
 	}
-	if _, err := c.newProvider(nil); err != nil {
+	dispatcher, err := c.dispatcher(ctx)
+	if err != nil {
 		return err
 	}
 	token := os.Getenv("GITHUB_TOKEN")
 	if token == "" {
-		var err error
 		if token, err = gh.GetToken(ctx, ""); err != nil {
 			return fmt.Errorf("--cloud-github needs GITHUB_TOKEN, or a login in the gh CLI, with admin access to %s: %w", c.github, err)
 		}
 	}
-	return (&cloud.GitHubRunner{
-		Repo:  c.github,
-		Token: token,
-		Kind:  c.provider,
-		NewProvider: func() cloud.Provider {
-			p, _ := c.newProvider(nil) // checked above
-			return p
-		},
+	dispatcher.Token = token
+	return dispatcher.Serve(ctx)
+}
+
+func (c *cloudInput) dispatcher(ctx context.Context) (*cloud.GitHubRunner, error) {
+	provider, err := c.newProvider(nil)
+	if err != nil {
+		return nil, err
+	}
+	g := &cloud.GitHubRunner{
+		Repo:        c.github,
+		Kind:        c.provider,
 		Machine:     cloud.Machine{Type: c.machine, Zones: c.zones, DiskGB: c.diskGB, MaxDuration: c.maxDuration},
 		MaxMachines: c.maxMachines,
 		StateFile:   filepath.Join(CacheHomeDir, "gotcontext-actions", "cloud", strings.ReplaceAll(c.github, "/", "_")+"."+c.provider),
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
-	}).Serve(ctx)
+	}
+	// Resolve provider defaults once so cleanup uses the provisioning project.
+	switch p := provider.(type) {
+	case *cloud.GCPProvider:
+		project, err := p.ResolveProject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		g.StateScope = project
+		g.NewProvider = func() cloud.Provider { return &cloud.GCPProvider{Project: project} }
+	case *cloud.RunPodProvider:
+		g.NewProvider = func() cloud.Provider { pod := *p; return &pod }
+	}
+	return g, nil
 }
 
 func (c *cloudInput) newProvider(plan *model.Plan) (cloud.Provider, error) {
@@ -324,6 +344,12 @@ func cloudRunner(ctx context.Context, path, version string) (string, error) {
 // cloudOptions turns the local command line into one for the machine. Values
 // go into uploaded files, not arguments, so they do not show up in process lists.
 func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options, error) {
+	if cmd.Flags().Changed("cloud-max-machines") {
+		return cloud.Options{}, errors.New("--cloud-max-machines requires --cloud-github")
+	}
+	if input.cloud.retries < 0 {
+		return cloud.Options{}, errors.New("--cloud-retries must be non-negative")
+	}
 	workdir := input.Workdir()
 	workflows, err := filepath.Rel(workdir, input.WorkflowsPath())
 	if err != nil || !filepath.IsLocal(workflows) {

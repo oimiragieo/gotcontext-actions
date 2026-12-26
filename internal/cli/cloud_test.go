@@ -23,6 +23,32 @@ func cloudCommand(t *testing.T, args ...string) (*cobra.Command, *Input) {
 	return cmd, input
 }
 
+func TestCloudModeFlags(t *testing.T) {
+	cmd, input := cloudCommand(t, "--cloud=gcp", "--cloud-max-machines=4")
+	_, err := cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	require.ErrorContains(t, err, "--cloud-max-machines")
+
+	cmd, input = cloudCommand(t, "--cloud=gcp", "--cloud-retries=-1")
+	_, err = cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	require.ErrorContains(t, err, "--cloud-retries")
+
+	// An invalid provider keeps a regression from contacting GitHub.
+	cmd, input = cloudCommand(t, "--cloud=invalid", "--cloud-github=o/r", "--cloud-retries=0")
+	require.ErrorContains(t, serveGitHub(t.Context(), cmd, input), "--cloud-retries")
+}
+
+func TestCloudDispatcherProject(t *testing.T) {
+	_, input := cloudCommand(t, "--cloud=gcp", "--cloud-github=o/r", "--cloud-project=example-123")
+	g, err := input.cloud.dispatcher(t.Context())
+	require.NoError(t, err)
+	input.cloud.project = "other"
+	require.Equal(t, "example-123", g.StateScope)
+	first := g.NewProvider().(*cloud.GCPProvider)
+	second := g.NewProvider().(*cloud.GCPProvider)
+	require.NotSame(t, first, second)
+	require.Equal(t, g.StateScope, second.Project)
+}
+
 func TestCloudFlagsExist(t *testing.T) {
 	cmd, _ := cloudCommand(t)
 	for name := range cloudFlags {
