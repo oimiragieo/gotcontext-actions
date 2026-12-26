@@ -45,7 +45,7 @@ func (fsys writeMapFS) OpenWritable(name string) (WritableFile, error) {
 			Data: []byte("content2"),
 		},
 	}
-	fsys.MapFS[name] = &file.MapFile
+	fsys.MapFS[filepath.ToSlash(name)] = &file.MapFile
 
 	return file, nil
 }
@@ -56,7 +56,7 @@ func (fsys writeMapFS) OpenAppendable(name string) (WritableFile, error) {
 			Data: []byte("content2"),
 		},
 	}
-	fsys.MapFS[name] = &file.MapFile
+	fsys.MapFS[filepath.ToSlash(name)] = &file.MapFile
 
 	return file, nil
 }
@@ -351,7 +351,7 @@ func TestMkdirFsImplSafeResolve(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			assert := assert.New(t)
-			assert.Equal(tc.want, safeResolve(baseDir, tc.input))
+			assert.Equal(filepath.FromSlash(tc.want), safeResolve(baseDir, tc.input))
 		})
 	}
 }

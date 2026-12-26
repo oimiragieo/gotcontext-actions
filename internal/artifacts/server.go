@@ -300,6 +300,14 @@ func uploads(router *httprouter.Router, baseDir string, fsys WriteFS) {
 	})
 }
 
+func storageError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	if errors.Is(err, fs.ErrNotExist) {
+		code = http.StatusNotFound
+	}
+	http.Error(w, http.StatusText(code), code)
+}
+
 func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 	router.GET("/_apis/pipelines/workflows/:runId/artifacts", func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
 		runID := params.ByName("runId")
@@ -309,9 +317,10 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 
 		safePath := safeResolve(baseDir, runID)
 
-		entries, err := fs.ReadDir(fsys, safePath)
+		entries, err := fs.ReadDir(fsys, filepath.ToSlash(safePath))
 		if err != nil {
-			panic(err)
+			storageError(w, err)
+			return
 		}
 
 		var list []NamedFileContainerResourceURL
@@ -327,13 +336,11 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 			Value: list,
 		})
 		if err != nil {
-			panic(err)
+			storageError(w, err)
+			return
 		}
 
-		_, err = w.Write(json)
-		if err != nil {
-			panic(err)
-		}
+		_, _ = w.Write(json)
 	})
 
 	router.GET("/download/:container", func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
@@ -349,11 +356,14 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 		}
 
 		var files []ContainerItem
-		err := fs.WalkDir(fsys, safePath, func(path string, entry fs.DirEntry, _ error) error {
+		err := fs.WalkDir(fsys, filepath.ToSlash(safePath), func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
 			if !entry.IsDir() {
 				rel, err := filepath.Rel(safePath, path)
 				if err != nil {
-					panic(err)
+					return err
 				}
 
 				// if it was upload as gzip
@@ -372,20 +382,19 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 			return nil
 		})
 		if err != nil {
-			panic(err)
+			storageError(w, err)
+			return
 		}
 
 		json, err := json.Marshal(ContainerItemResponse{
 			Value: files,
 		})
 		if err != nil {
-			panic(err)
+			storageError(w, err)
+			return
 		}
 
-		_, err = w.Write(json)
-		if err != nil {
-			panic(err)
-		}
+		_, _ = w.Write(json)
 	})
 
 	router.GET("/artifact/*path", func(w http.ResponseWriter, _ *http.Request, params httprouter.Params) {
@@ -409,20 +418,25 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 			return
 		}
 
+		safePath = filepath.ToSlash(safePath)
 		file, err := fsys.Open(safePath)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			// try gzip file
 			file, err = fsys.Open(safePath + gzipExtension)
 			if err != nil {
-				panic(err)
+				storageError(w, err)
+				return
 			}
 			w.Header().Add("Content-Encoding", "gzip")
+		} else if err != nil {
+			storageError(w, err)
+			return
 		}
 		defer file.Close()
 
-		_, err = io.Copy(w, file)
-		if err != nil {
-			panic(err)
+		if _, err := io.Copy(w, file); err != nil {
+			// Headers may already have been sent. Abort a partial response.
+			panic(http.ErrAbortHandler)
 		}
 	})
 }
