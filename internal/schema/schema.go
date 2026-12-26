@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -114,6 +115,16 @@ type Node struct {
 	Definition string
 	Schema     *Schema
 	Context    []string
+	strict     bool
+}
+
+func (s *Node) child(name string) *Node {
+	return &Node{
+		Definition: name,
+		Schema:     s.Schema,
+		Context:    append(slices.Clone(s.Context), s.Schema.GetDefinition(name).Context...),
+		strict:     s.strict,
+	}
 }
 
 type FunctionInfo struct {
@@ -238,6 +249,9 @@ func (s *Node) UnmarshalYAML(node *yaml.Node) error {
 	if node != nil && node.Kind == yaml.DocumentNode {
 		return s.UnmarshalYAML(node.Content[0])
 	}
+	if s.Definition == "workflow-root-strict" {
+		s.strict = true
+	}
 	def := s.Schema.GetDefinition(s.Definition)
 	if s.Context == nil {
 		s.Context = def.Context
@@ -308,11 +322,7 @@ func (s *Node) checkString(node *yaml.Node, def Definition) error {
 func (s *Node) checkOneOf(def Definition, node *yaml.Node) error {
 	var allErrors error
 	for _, v := range *def.OneOf {
-		sub := &Node{
-			Definition: v,
-			Schema:     s.Schema,
-			Context:    append(append([]string{}, s.Context...), s.Schema.GetDefinition(v).Context...),
-		}
+		sub := s.child(v)
 
 		err := sub.UnmarshalYAML(node)
 		if err == nil {
@@ -346,11 +356,7 @@ func (s *Node) checkSequence(node *yaml.Node, def Definition) error {
 	}
 	var allErrors error
 	for _, v := range node.Content {
-		allErrors = errors.Join(allErrors, (&Node{
-			Definition: def.Sequence.ItemType,
-			Schema:     s.Schema,
-			Context:    append(append([]string{}, s.Context...), s.Schema.GetDefinition(def.Sequence.ItemType).Context...),
-		}).UnmarshalYAML(v))
+		allErrors = errors.Join(allErrors, s.child(def.Sequence.ItemType).UnmarshalYAML(v))
 	}
 	return allErrors
 }
@@ -365,6 +371,14 @@ func (s *Node) checkMapping(node *yaml.Node, def Definition) error {
 	}
 	insertDirective := regexp.MustCompile(`\${{\s*insert\s*}}`)
 	var allErrors error
+	var missing []string
+	if s.strict {
+		for key, prop := range def.Mapping.Properties {
+			if prop.Required {
+				missing = append(missing, key)
+			}
+		}
+	}
 	for i, k := range node.Content {
 		if i%2 == 0 {
 			if insertDirective.MatchString(k.Value) {
@@ -382,6 +396,9 @@ func (s *Node) checkMapping(node *yaml.Node, def Definition) error {
 			if isExpr {
 				continue
 			}
+			if j := slices.Index(missing, k.Value); j >= 0 {
+				missing = slices.Delete(missing, j, j+1)
+			}
 			vdef, ok := def.Mapping.Properties[k.Value]
 			if !ok {
 				if def.Mapping.LooseValueType == "" {
@@ -391,15 +408,15 @@ func (s *Node) checkMapping(node *yaml.Node, def Definition) error {
 				vdef = MappingProperty{Type: def.Mapping.LooseValueType}
 			}
 
-			if err := (&Node{
-				Definition: vdef.Type,
-				Schema:     s.Schema,
-				Context:    append(append([]string{}, s.Context...), s.Schema.GetDefinition(vdef.Type).Context...),
-			}).UnmarshalYAML(node.Content[i+1]); err != nil {
+			if err := s.child(vdef.Type).UnmarshalYAML(node.Content[i+1]); err != nil {
 				allErrors = errors.Join(allErrors, err)
 				continue
 			}
 		}
+	}
+	slices.Sort(missing)
+	for _, key := range missing {
+		allErrors = errors.Join(allErrors, fmt.Errorf("%smissing required property %q", formatLocation(node), key))
 	}
 	return allErrors
 }

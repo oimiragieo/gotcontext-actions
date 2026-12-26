@@ -409,6 +409,22 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		if input.cloud.github != "" {
 			return serveGitHub(ctx, cmd, input)
 		}
+		planner, err := model.NewWorkflowPlanner(input.WorkflowsPath(), input.noWorkflowRecurse, input.strict)
+		if err != nil {
+			return err
+		}
+
+		if input.validate {
+			plan, err := planner.PlanAll()
+			if err != nil {
+				return err
+			}
+			if len(plan.Stages) == 0 {
+				return errors.New("no jobs found to validate")
+			}
+			return nil
+		}
+
 		if input.cloud.provider != "" {
 			log.Debugf("Using %s instead of a local docker host", input.cloud.provider)
 		} else if ret, err := container.GetSocketAndHost(input.containerDaemonSocket); err != nil {
@@ -458,11 +474,6 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		matrixes := parseMatrix(input.matrix)
 		log.Debugf("Evaluated matrix inclusions: %v", matrixes)
 
-		planner, err := model.NewWorkflowPlanner(input.WorkflowsPath(), input.noWorkflowRecurse, input.strict)
-		if err != nil {
-			return err
-		}
-
 		jobID, err := cmd.Flags().GetString("job")
 		if err != nil {
 			return err
@@ -471,11 +482,6 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		// check if we should just list the workflows
 		list, err := cmd.Flags().GetBool("list")
 		if err != nil {
-			return err
-		}
-
-		// check if we should just validate the workflows
-		if input.validate {
 			return err
 		}
 
@@ -565,19 +571,14 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			log.Debugf("Planning jobs for event: %s", eventName)
 			plan, plannerErr = planner.PlanEvent(eventName)
 		}
-		if plan != nil {
-			if len(plan.Stages) == 0 {
-				plannerErr = fmt.Errorf("Could not find any stages to run. View the valid jobs with `act --list`. Use `act --help` to find how to filter by Job ID/Workflow/Event Name")
+		if plan == nil || len(plan.Stages) == 0 {
+			if plannerErr != nil {
+				return plannerErr
 			}
-		}
-		if plan == nil && plannerErr != nil {
-			return plannerErr
+			return errors.New("Could not find any stages to run. View the valid jobs with `gotcontext-actions --list`")
 		}
 
 		if input.cloud.provider != "" && !input.dryrun {
-			if plan == nil {
-				return plannerErr
-			}
 			err := runInCloud(ctx, cmd, input, cloudRun{plan: plan, eventName: eventName, envs: envs, inputs: inputs, secrets: secrets, vars: vars})
 			return errors.Join(err, plannerErr)
 		}
