@@ -15,6 +15,12 @@ Reviewed **2026-12-26**. Check `git log -1` and the [handoff](HANDOFF.md) for th
 | B11 | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` on Windows | **DONE** 2026-12-26 | The test expected the raw Windows path; the code returns forward slashes. Passes on Windows now. |
 | B12 | Network-dependent Git clone fixtures | **DONE** | `TestGitCloneExecutor`, `TestCloneIfRequired` and action cache tests use local Git repositories. Other integration tests can still require a network. |
 
+## Verification follow-up
+
+The watch implementation no longer depends on `go-fswatch`. Refresh the
+dependency audit for this module graph before release. The historical
+results below apply only to their recorded revisions.
+
 ## Historical results (2026-12-25)
 
 | ID | Item | Receipt |

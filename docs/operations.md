@@ -10,11 +10,12 @@
   [Go release policy](https://go.dev/doc/devel/release#policy).
   Run the [local merge gate](../README.md#what-a-new-session-should-trust)
   with CGO and a C compiler. Docker integration needs a separate test host.
-- For a release, verify both the selected archive and `checksums.txt`
-  against the expected repository, release workflow and tag. For each file
+- For releases built with the SPDX workflow, verify the selected archive,
+  its matching `<archive>.spdx.json` file and `checksums.txt` against the
+  expected repository, release workflow and tag. For each file
   run the following [GitHub CLI check](https://cli.github.com/manual/gh_attestation_verify)
-  with `FILE` and `TAG` set. Compare the archive's SHA-256 with its line in
-  the verified checksum file. Stop on any mismatch or missing attestation.
+  with `FILE` and `TAG` set. Compare both file hashes against the verified
+  checksum file. Stop on any mismatch or missing attestation.
 
 ```sh
 gh attestation verify "$FILE" --repo oimiragieo/gotcontext-actions \
@@ -28,6 +29,25 @@ reviewed [image digests](https://docs.docker.com/dhi/explore/security-concepts/d
 where the image selector accepts them. Some defaults use mutable tags.
 When updating MegaLinter, check the Go flavor action's `runs.image` at the
 new workflow commit and match `make lint-rest` to that image.
+
+## Rehearse a release locally
+
+Use an isolated checkout with an empty `dist` directory. Install the
+GoReleaser version in [release.yml](../.github/workflows/release.yml)
+and the Syft version in [install-syft.sh](../.github/ci/install-syft.sh).
+With Bash, jq and GNU coreutils available, run the following commands.
+
+```sh
+go mod tidy -diff
+goreleaser check
+SYFT_CHECK_FOR_APP_UPDATE=false goreleaser release --snapshot
+bash .github/ci/verify-release.sh
+```
+
+Inspect the selected archive for licenses, NOTICE and
+[upstream provenance](provenance.md). Compare the extracted executable's
+`go version -m` output with the accompanying inventory. A snapshot stays
+local. Attestation and publication require the release workflow.
 
 ## Drain and recover a dispatcher
 

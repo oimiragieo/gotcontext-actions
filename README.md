@@ -14,7 +14,10 @@ gotcontext-actions push --cloud runpod   # pod, CPU or GPU, no Docker inside
 gotcontext-actions --cloud gcp --cloud-github owner/repo   # run the jobs GitHub queues
 ```
 
-The machine is created for the run and deleted after it, whether the workflow passes, fails or is cancelled. The provider also removes it after `--cloud-max-duration` (default one hour) if this computer goes away. Setup, flags, security notes and limits are in [docs/cloud.md](docs/cloud.md).
+The runner requests deletion on success, failure or cancellation. Set
+`--cloud-max-duration` (default one hour) for a provider-side time limit.
+If deletion fails, follow the [recovery procedure](docs/operations.md)
+and verify billing has stopped. See [cloud setup and limits](docs/cloud.md).
 
 ## What a new session should trust
 
