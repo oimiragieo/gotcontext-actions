@@ -22,8 +22,7 @@ type watchedFile struct {
 	mode  fs.FileMode
 }
 
-func snapshot(ctx context.Context, options *Input) (map[string]watchedFile, error) {
-	dir := options.Workdir()
+func watchOutputs(options *Input) ([]string, error) {
 	// Runner-owned files may change on every run and otherwise trigger a loop.
 	outputs := []string{options.actionCachePath, options.stepSummaryFile}
 	if !options.noCacheServer {
@@ -40,6 +39,15 @@ func snapshot(ctx context.Context, options *Input) (map[string]watchedFile, erro
 			}
 			outputs[i] = abs
 		}
+	}
+	return outputs, nil
+}
+
+func snapshot(ctx context.Context, options *Input) (map[string]watchedFile, error) {
+	dir := options.Workdir()
+	outputs, err := watchOutputs(options)
+	if err != nil {
+		return nil, err
 	}
 	ignore, err := gitignore.CompileIgnoreFile(filepath.Join(dir, ".gitignore"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

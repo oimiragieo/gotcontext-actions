@@ -79,17 +79,22 @@ func (f eventFilters) match(key string, values []string) (bool, error) {
 	return !workflowpattern.Skip(compiled, values, trace), nil
 }
 
+func (f eventFilters) matchesType(action string) (bool, error) {
+	if action == "" || f["types"] == nil {
+		return true, nil
+	}
+	types, err := f.patterns("types")
+	return slices.Contains(types, action), err
+}
+
 func (e *EventPayload) matches(w *Workflow, event string) (bool, error) {
 	raw, _ := w.OnEvent(event).(map[string]any)
 	f := eventFilters(raw)
 	if len(f) == 0 {
 		return true, nil
 	}
-	if e.Action != "" && f["types"] != nil {
-		types, err := f.patterns("types")
-		if err != nil || !slices.Contains(types, e.Action) {
-			return false, err
-		}
+	if ok, err := f.matchesType(e.Action); err != nil || !ok {
+		return ok, err
 	}
 	var branch string
 	switch event {
