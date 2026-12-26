@@ -4,8 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	log "github.com/sirupsen/logrus"
+	"sync"
 )
 
 // Warning that implements `error` but safe to ignore
@@ -108,60 +107,48 @@ func NewParallelFailFastExecutor(parallel int, executors ...Executor) Executor {
 
 func newParallelExecutor(parallel int, failFast bool, executors ...Executor) Executor {
 	return func(ctx context.Context) error {
-		work := make(chan Executor, len(executors))
-		errs := make(chan error, len(executors))
-
-		if parallel < 1 {
-			log.Debugf("Parallel tasks (%d) below minimum, setting to 1", parallel)
-			parallel = 1
-		}
-
-		runCtx := ctx
-		var cancel context.CancelFunc
-		if failFast {
-			runCtx, cancel = context.WithCancel(ctx)
-			defer cancel()
-		}
-
-		for i := 0; i < parallel; i++ {
-			go func(work <-chan Executor, errs chan<- error) {
-				for executor := range work {
-					errs <- executor(runCtx)
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var mu sync.Mutex
+		var firstErr, warning error
+		var next int
+		var wg sync.WaitGroup
+		for range min(max(1, parallel), len(executors)) {
+			wg.Go(func() {
+				for {
+					mu.Lock()
+					if (failFast && runCtx.Err() != nil) || next == len(executors) {
+						mu.Unlock()
+						return
+					}
+					fn := executors[next]
+					next++
+					mu.Unlock()
+					if err := fn(runCtx); err != nil {
+						mu.Lock()
+						if _, ok := err.(Warning); ok {
+							if warning == nil {
+								warning = err
+							}
+						} else if firstErr == nil {
+							firstErr = err
+							if failFast {
+								cancel()
+							}
+						}
+						mu.Unlock()
+					}
 				}
-			}(work, errs)
+			})
 		}
-
-		for _, executor := range executors {
-			work <- executor
+		wg.Wait()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		close(work)
-
-		// Wait for all executors so resources can clean up.
-		var firstErr error
-		for range executors {
-			err := <-errs
-			if err == nil {
-				continue
-			}
-			if _, isWarning := err.(Warning); isWarning {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			if firstErr != nil {
-				continue
-			}
-			firstErr = err
-			if failFast {
-				cancel()
-			}
+		if firstErr != nil {
+			return firstErr
 		}
-
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return firstErr
+		return warning
 	}
 }
 
