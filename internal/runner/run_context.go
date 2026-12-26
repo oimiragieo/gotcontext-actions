@@ -723,7 +723,7 @@ func (rc *RunContext) Executor() (common.Executor, error) {
 
 	switch jobType {
 	case model.JobTypeDefault:
-		executor = newJobExecutor(rc, &stepFactoryImpl{}, rc)
+		executor = withJobPermit(newJobExecutor(rc, &stepFactoryImpl{}, rc))
 	case model.JobTypeReusableWorkflowLocal:
 		executor = newLocalReusableWorkflowExecutor(rc)
 	case model.JobTypeReusableWorkflowRemote:
@@ -738,6 +738,11 @@ func (rc *RunContext) Executor() (common.Executor, error) {
 			return err
 		}
 		if res {
+			ctx, release := acquireJobConcurrency(ctx, rc)
+			defer release()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return executor(ctx)
 		}
 		return nil

@@ -181,9 +181,6 @@ func newJobExecutor(info jobInfo, sf stepFactory, rc *RunContext) common.Executo
 		ctx, cancel := evaluateJobTimeout(ctx, rc)
 		defer cancel()
 
-		ctx, release := acquireJobConcurrency(ctx, rc)
-		defer release()
-
 		err := jobPipeline(ctx)
 		printStepSummaries(ctx, rc)
 		return err

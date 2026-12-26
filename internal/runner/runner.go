@@ -276,11 +276,33 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 			return err
 		}
 	}
-	return wrapPlanWithConcurrency(runPlan)
+	return wrapPlanWithConcurrency(runner.config.GetConcurrentJobs(), runPlan)
 }
 
-func wrapPlanWithConcurrency(exec common.Executor) common.Executor {
+type jobBudgetKey struct{}
+
+func withJobPermit(exec common.Executor) common.Executor {
 	return func(ctx context.Context) error {
+		if permits, ok := ctx.Value(jobBudgetKey{}).(chan struct{}); ok {
+			select {
+			case permits <- struct{}{}:
+				defer func() { <-permits }()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return exec(ctx)
+	}
+}
+
+func wrapPlanWithConcurrency(capacity int, exec common.Executor) common.Executor {
+	return func(ctx context.Context) error {
+		if ctx.Value(jobBudgetKey{}) == nil {
+			ctx = context.WithValue(ctx, jobBudgetKey{}, make(chan struct{}, max(1, capacity)))
+		}
 		if common.GetConcurrencyController(ctx) == nil {
 			ctx = common.WithConcurrencyController(ctx, common.NewConcurrencyController())
 		}
