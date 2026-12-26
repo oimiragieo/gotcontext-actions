@@ -316,7 +316,13 @@ func storageError(w http.ResponseWriter, err error) {
 }
 
 func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
-	router.GET("/_apis/pipelines/workflows/:runId/artifacts", func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
+	router.GET("/_apis/pipelines/workflows/:runId/artifacts", listRunArtifacts(baseDir, fsys))
+	router.GET("/download/:container", listContainerFiles(baseDir, fsys))
+	router.GET("/artifact/*path", downloadArtifactFile(baseDir, fsys))
+}
+
+func listRunArtifacts(baseDir string, fsys fs.FS) httprouter.Handle {
+	return func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
 		runID := params.ByName("runId")
 		if rejectRunID(w, runID) {
 			return
@@ -358,9 +364,11 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 		}
 
 		_, _ = w.Write(json)
-	})
+	}
+}
 
-	router.GET("/download/:container", func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
+func listContainerFiles(baseDir string, fsys fs.FS) httprouter.Handle {
+	return func(w http.ResponseWriter, req *http.Request, params httprouter.Params) {
 		container := params.ByName("container")
 		if rejectRunID(w, container) {
 			return
@@ -412,9 +420,11 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 		}
 
 		_, _ = w.Write(json)
-	})
+	}
+}
 
-	router.GET("/artifact/*path", func(w http.ResponseWriter, _ *http.Request, params httprouter.Params) {
+func downloadArtifactFile(baseDir string, fsys fs.FS) httprouter.Handle {
+	return func(w http.ResponseWriter, _ *http.Request, params httprouter.Params) {
 		raw := params.ByName("path")
 		raw = strings.TrimPrefix(raw, "/")
 		if hasPathTraversal(raw) {
@@ -455,7 +465,7 @@ func downloads(router *httprouter.Router, baseDir string, fsys fs.FS) {
 			// Headers may already have been sent. Abort a partial response.
 			panic(http.ErrAbortHandler)
 		}
-	})
+	}
 }
 
 func isSignedURLRoute(req *http.Request) bool {

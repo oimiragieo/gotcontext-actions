@@ -26,8 +26,8 @@ func TestDownloadStorageErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			base := "artifacts"
-			if real, ok := tt.storage.(readWriteFSImpl); ok {
-				base = real.base
+			if disk, ok := tt.storage.(readWriteFSImpl); ok {
+				base = disk.base
 			}
 			router := httprouter.New()
 			downloads(router, base, tt.storage)
