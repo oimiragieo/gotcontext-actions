@@ -22,7 +22,7 @@ func TestReadProjectEnvsSkipsSymlinkOutOfWorkdir(t *testing.T) {
 
 	assert.True(t, escapesWorkdir(workdir, link))
 	secrets := map[string]string{}
-	assert.False(t, readProjectEnvs(workdir, link, secrets, true))
+	assert.NoError(t, readProjectEnvs(workdir, link, secrets, true))
 	assert.Empty(t, secrets)
 }
 
@@ -36,11 +36,11 @@ func TestReadProjectEnvsReadsFilesInsideWorkdir(t *testing.T) {
 	}
 
 	envs := map[string]string{}
-	assert.True(t, readProjectEnvs(workdir, file, envs, false))
+	assert.NoError(t, readProjectEnvs(workdir, file, envs, false))
 	assert.Equal(t, "1", envs["A"])
 
 	vars := map[string]string{}
-	assert.True(t, readProjectEnvs(workdir, link, vars, false))
+	assert.NoError(t, readProjectEnvs(workdir, link, vars, false))
 	assert.Equal(t, "1", vars["A"])
 }
 
@@ -52,12 +52,13 @@ func TestReadProjectEnvsTrustsExplicitOutsidePaths(t *testing.T) {
 	workdir := t.TempDir()
 	assert.False(t, escapesWorkdir(workdir, file))
 	secrets := map[string]string{}
-	assert.True(t, readProjectEnvs(workdir, file, secrets, true))
+	assert.NoError(t, readProjectEnvs(workdir, file, secrets, true))
 	assert.Equal(t, "mine", secrets["TOKEN"])
 }
 
 func TestReadProjectEnvsMissingFile(t *testing.T) {
 	workdir := t.TempDir()
 	envs := map[string]string{}
-	assert.False(t, readProjectEnvs(workdir, filepath.Join(workdir, ".env"), envs, false))
+	assert.NoError(t, readProjectEnvs(workdir, filepath.Join(workdir, ".env"), envs, false))
+	assert.Empty(t, envs)
 }

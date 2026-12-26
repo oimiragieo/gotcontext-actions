@@ -64,3 +64,31 @@ func TestInspectPlanSkipsRunSetup(t *testing.T) {
 		require.ErrorContains(t, runWorkflowCommand(t, "on: push\njobs: {build: {runs-on: linux, needs: missing}}", view), "dependency graph")
 	}
 }
+
+func TestRunInputErrors(t *testing.T) {
+	const workflow = "on: push\njobs: {build: {runs-on: linux, steps: [{run: echo}]}}"
+	run := func(flag string) error {
+		return runWorkflowCommand(t, workflow, "--cloud=invalid", flag)
+	}
+	t.Run("matrix", func(t *testing.T) {
+		for _, flag := range []string{"--matrix=missing", "--matrix=:value"} {
+			require.ErrorContains(t, run(flag), "--matrix")
+		}
+		require.ErrorContains(t, run("--matrix=image=node:24"), "unknown cloud")
+	})
+	t.Run("files", func(t *testing.T) {
+		for _, name := range []string{"bad.yml", "bad.env"} {
+			file := filepath.Join(t.TempDir(), name)
+			body := "key: ["
+			if name == "bad.env" {
+				body = "key=\"unterminated"
+			}
+			require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+			for _, flag := range []string{"--env-file", "--input-file", "--secret-file", "--var-file"} {
+				err := run(flag + "=" + file)
+				require.ErrorContains(t, err, name, flag)
+				require.NotContains(t, err.Error(), body)
+			}
+		}
+	})
+}

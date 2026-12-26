@@ -1,9 +1,15 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/joho/godotenv"
 	log "github.com/sirupsen/logrus"
+	"gopkg.in/yaml.v3"
 )
 
 // escapesWorkdir reports whether a file inside workdir resolves, through
@@ -36,10 +42,39 @@ func escapesWorkdir(workdir, path string) bool {
 	return err != nil || !filepath.IsLocal(rel)
 }
 
-func readProjectEnvs(workdir, path string, envs map[string]string, caseInsensitive bool) bool {
+func readProjectEnvs(workdir, path string, envs map[string]string, caseInsensitive bool) error {
+	if path == "" {
+		return nil
+	}
 	if escapesWorkdir(workdir, path) {
 		log.Warnf("Ignoring %s: it links to a file outside %s", path, workdir)
-		return false
+		return nil
 	}
-	return readEnvsEx(path, envs, caseInsensitive)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var values map[string]string
+	if ext := filepath.Ext(path); ext == ".yml" || ext == ".yaml" {
+		err = yaml.Unmarshal(data, &values)
+	} else {
+		values, err = godotenv.UnmarshalBytes(data)
+	}
+	if err != nil {
+		// Parser errors can include the contents of an input line.
+		return fmt.Errorf("invalid environment file %s", path)
+	}
+	for k, v := range values {
+		if caseInsensitive {
+			k = strings.ToUpper(k)
+		}
+		if _, ok := envs[k]; !ok {
+			envs[k] = v
+		}
+	}
+	return nil
 }

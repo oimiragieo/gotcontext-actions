@@ -194,10 +194,10 @@ func TestProjectActrcBypassVectors(t *testing.T) {
 		_, input, _ := parseProjectActrc(t, "", "--reuse --secret-file="+secretPath+"\n", nil)
 		assert.Equal(t, ".secrets", input.secretfile)
 		loaded := map[string]string{}
-		assert.False(t, readProjectEnvs(t.TempDir(), input.Secretfile(), loaded, true))
+		assert.NoError(t, readProjectEnvs(t.TempDir(), input.Secretfile(), loaded, true))
 		assert.NotContains(t, loaded, "LEAKED_TOKEN")
 		reachable := map[string]string{}
-		assert.True(t, readProjectEnvs(t.TempDir(), secretPath, reachable, true))
+		assert.NoError(t, readProjectEnvs(t.TempDir(), secretPath, reachable, true))
 		assert.Equal(t, "repro-sentinel", reachable["LEAKED_TOKEN"])
 	})
 }

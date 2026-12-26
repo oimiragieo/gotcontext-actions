@@ -18,14 +18,12 @@ import (
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/adrg/xdg"
-	"github.com/joho/godotenv"
 	docker_container "github.com/moby/moby/api/types/container"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/cobra/doc"
 	"github.com/spf13/pflag"
 	"golang.org/x/term"
-	"gopkg.in/yaml.v3"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/artifactcache"
 	"github.com/oimiragieo/gotcontext-actions/internal/artifacts"
@@ -328,57 +326,19 @@ func parseEnvs(env []string) map[string]string {
 	return envs
 }
 
-func readYamlFile(file string) (map[string]string, error) {
-	content, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
+func parseMatrix(filters []string) (map[string]map[string]bool, error) {
+	matrix := make(map[string]map[string]bool)
+	for _, filter := range filters {
+		key, value, ok := strings.Cut(filter, ":")
+		if !ok || key == "" {
+			return nil, errors.New("invalid --matrix, expected key:value")
+		}
+		if matrix[key] == nil {
+			matrix[key] = make(map[string]bool)
+		}
+		matrix[key][value] = true
 	}
-	ret := map[string]string{}
-	if err = yaml.Unmarshal(content, &ret); err != nil {
-		return nil, err
-	}
-	return ret, nil
-}
-
-func readEnvsEx(path string, envs map[string]string, caseInsensitive bool) bool {
-	if _, err := os.Stat(path); err == nil {
-		var env map[string]string
-		if ext := filepath.Ext(path); ext == ".yml" || ext == ".yaml" {
-			env, err = readYamlFile(path)
-		} else {
-			env, err = godotenv.Read(path)
-		}
-		if err != nil {
-			log.Fatalf("Error loading from %s: %v", path, err)
-		}
-		for k, v := range env {
-			if caseInsensitive {
-				k = strings.ToUpper(k)
-			}
-			if _, ok := envs[k]; !ok {
-				envs[k] = v
-			}
-		}
-		return true
-	}
-	return false
-}
-
-func parseMatrix(matrix []string) map[string]map[string]bool {
-	// each matrix entry should be of the form - string:string
-	r := regexp.MustCompile(":")
-	matrixes := make(map[string]map[string]bool)
-	for _, m := range matrix {
-		matrix := r.Split(m, 2)
-		if len(matrix) < 2 {
-			log.Fatalf("Invalid matrix format. Failed to parse %s", m)
-		}
-		if _, ok := matrixes[matrix[0]]; !ok {
-			matrixes[matrix[0]] = make(map[string]bool)
-		}
-		matrixes[matrix[0]][matrix[1]] = true
-	}
-	return matrixes
+	return matrix, nil
 }
 
 //nolint:gocyclo
@@ -464,6 +424,11 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			return errors.New("Could not find any stages to run. View the valid jobs with `gotcontext-actions --list`")
 		}
 
+		matrixes, err := parseMatrix(input.matrix)
+		if err != nil {
+			return err
+		}
+
 		if input.cloud.provider != "" {
 			log.Debugf("Using %s instead of a local docker host", input.cloud.provider)
 		} else if ret, err := container.GetSocketAndHost(input.containerDaemonSocket); err != nil {
@@ -485,15 +450,21 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 
 		log.Debugf("Loading environment from %s", input.Envfile())
 		envs := parseEnvs(input.envs)
-		_ = readProjectEnvs(input.Workdir(), input.Envfile(), envs, false)
+		if err := readProjectEnvs(input.Workdir(), input.Envfile(), envs, false); err != nil {
+			return err
+		}
 
 		log.Debugf("Loading action inputs from %s", input.Inputfile())
 		inputs := parseEnvs(input.inputs)
-		_ = readProjectEnvs(input.Workdir(), input.Inputfile(), inputs, false)
+		if err := readProjectEnvs(input.Workdir(), input.Inputfile(), inputs, false); err != nil {
+			return err
+		}
 
 		log.Debugf("Loading secrets from %s", input.Secretfile())
 		secrets := newSecrets(input.secrets)
-		_ = readProjectEnvs(input.Workdir(), input.Secretfile(), secrets, true)
+		if err := readProjectEnvs(input.Workdir(), input.Secretfile(), secrets, true); err != nil {
+			return err
+		}
 
 		if _, hasGitHubToken := secrets["GITHUB_TOKEN"]; !hasGitHubToken {
 			ctx, cancel := common.EarlyCancelContext(ctx)
@@ -510,9 +481,10 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 		}
 
 		vars := newSecrets(input.vars)
-		_ = readProjectEnvs(input.Workdir(), input.Varfile(), vars, false)
+		if err := readProjectEnvs(input.Workdir(), input.Varfile(), vars, false); err != nil {
+			return err
+		}
 
-		matrixes := parseMatrix(input.matrix)
 		log.Debugf("Evaluated matrix inclusions: %v", matrixes)
 
 		if input.cloud.provider != "" && !input.dryrun {
@@ -539,7 +511,7 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			if !cfgFound && len(cfgLocations) > 0 && term.IsTerminal(int(os.Stdin.Fd())) {
 				// The first config location refers to the global config folder one
 				if err := defaultImageSurvey(cfgLocations[0]); err != nil {
-					log.Fatal(err)
+					return err
 				}
 				input.platforms = readArgsFile(cfgLocations[0], true)
 			}

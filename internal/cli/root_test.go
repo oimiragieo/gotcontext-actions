@@ -16,8 +16,7 @@ import (
 
 func TestReadSecrets(t *testing.T) {
 	secrets := map[string]string{}
-	ret := readEnvsEx(path.Join("testdata", "secrets.yml"), secrets, true)
-	assert.True(t, ret)
+	require.NoError(t, readProjectEnvs(".", path.Join("testdata", "secrets.yml"), secrets, true))
 	assert.Equal(t, `line1
 line2
 line3
@@ -26,8 +25,7 @@ line3
 
 func TestReadEnv(t *testing.T) {
 	secrets := map[string]string{}
-	ret := readEnvsEx(path.Join("testdata", "secrets.yml"), secrets, false)
-	assert.True(t, ret)
+	require.NoError(t, readProjectEnvs(".", path.Join("testdata", "secrets.yml"), secrets, false))
 	assert.Equal(t, `line1
 line2
 line3
