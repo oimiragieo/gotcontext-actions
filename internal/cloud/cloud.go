@@ -77,8 +77,12 @@ type Options struct {
 	RunID       string            // GITHUB_RUN_ID, the directory the artifact server stores this run in
 	Retries     int               // new machines to try after one was lost; the workflow starts from the beginning
 	Started     func(name string) // called with the machine's name before it is created
-	Stdout      io.Writer
-	Stderr      io.Writer
+	// Cache starts a cache server on this computer, which the machine reaches
+	// at url. It returns the server's address, the runner arguments that point
+	// to it, and how to stop it.
+	Cache  func(url string) (addr string, args []string, stop func(), err error)
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // ErrMachineLost reports that the machine stopped answering during the run.
@@ -153,7 +157,9 @@ func runOnce(ctx context.Context, o Options) (err error) {
 	if o.Script != "" {
 		runErr = r.exec(runCtx, "cd "+quote(root)+"; "+o.Script, nil, o.Stdout)
 	} else {
-		runErr = r.run(runCtx, o.Args)
+		args, stop := r.cache(runCtx, o)
+		runErr = r.run(runCtx, args)
+		stop()
 	}
 	var exit *ssh.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {

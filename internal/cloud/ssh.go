@@ -24,6 +24,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
 	"github.com/oimiragieo/gotcontext-actions/internal/filecollector"
 )
 
@@ -239,6 +240,55 @@ func (r *remote) run(ctx context.Context, args []string) error {
 		script += `export HOME="$PWD/home"; `
 	}
 	return r.exec(ctx, fmt.Sprintf("cd %s; umask 022; %sexec ./%s %s", quote(r.root), script, runnerName, strings.Join(quoted, " ")), nil, r.stdout)
+}
+
+// cache lets the runner on the machine use a cache server on this computer
+// through the SSH connection, so that the cache outlives the machine. Without
+// it the run still works, with a cache that is lost with the machine.
+// shortcut: the machine's loopback address, which a job with "container:" cannot reach; listen on the Docker bridge when that matters.
+func (r *remote) cache(ctx context.Context, o Options) ([]string, func()) {
+	if o.Cache == nil {
+		return o.Args, func() {}
+	}
+	l, err := r.client.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		common.Logger(ctx).Warnf("actions/cache content is lost with the machine, it refused the connection to this computer's cache: %v", err)
+		return o.Args, func() {}
+	}
+	addr, args, stop, err := o.Cache("http://" + l.Addr().String())
+	if err != nil {
+		l.Close()
+		common.Logger(ctx).Warnf("actions/cache content is lost with the machine, the cache server did not start: %v", err)
+		return o.Args, func() {}
+	}
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go pipe(conn, addr)
+		}
+	}()
+	return append(args, o.Args...), func() {
+		l.Close()
+		stop()
+	}
+}
+
+// pipe connects conn to addr until either side closes.
+func pipe(conn net.Conn, addr string) {
+	defer conn.Close()
+	local, err := net.Dial("tcp", addr)
+	if err != nil {
+		return
+	}
+	go func() {
+		_, _ = io.Copy(local, conn)
+		local.Close()
+	}()
+	_, _ = io.Copy(conn, local)
+	local.Close()
 }
 
 // fetchArtifacts copies only this run's directory, so workflow code cannot

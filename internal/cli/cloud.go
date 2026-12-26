@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/pflag"
 	"gopkg.in/yaml.v3"
 
+	"github.com/oimiragieo/gotcontext-actions/internal/artifactcache"
 	"github.com/oimiragieo/gotcontext-actions/internal/cloud"
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
 	"github.com/oimiragieo/gotcontext-actions/internal/gh"
@@ -156,6 +157,17 @@ func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run cloud
 	}
 	if options.RunnerPath, err = cloudRunner(ctx, input.cloud.runner, cmd.Version); err != nil {
 		return err
+	}
+	if !input.noCacheServer && run.envs["ACTIONS_CACHE_URL"] == "" && input.cloud.github == "" {
+		// The cache server of local runs, so actions/cache content outlives the machine.
+		options.Cache = func(url string) (string, []string, func(), error) {
+			handler, err := artifactcache.StartHandler(input.cacheServerPath, url, "127.0.0.1", 0, common.Logger(ctx))
+			if err != nil {
+				return "", nil, nil, err
+			}
+			args := []string{"--env=ACTIONS_CACHE_URL=" + handler.ExternalURL() + "/"}
+			return fmt.Sprintf("127.0.0.1:%d", handler.GetActualPort()), args, func() { _ = handler.Close() }, nil
+		}
 	}
 	return cloud.Run(ctx, options)
 }

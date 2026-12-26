@@ -52,5 +52,6 @@ testify; fixtures under `internal/runner/testdata/` (vendored action `node_modul
 - The provider-side limit is the backstop for a dead client: GCP `--max-run-duration` + `DELETE`, Runpod `timeout` on the pod's main process + `terminateOnExit`. Keep both when touching `gcp.go` / `runpod.go`.
 - Container-Optimized OS mounts `/home`, `/var` and `/tmp` noexec; the run directory is under `/var/lib/google`. cloud-init `ssh_keys` does not set the host key there, the startup script does.
 - Runpod: REST API v2 at `https://api.runpod.io/v2` (v1 is gone). Pods are containers without Docker, so jobs run with `-self-hosted`.
+- `actions/cache` content of a CLI cloud run is stored on the client: `Options.Cache` starts the cache server locally and `remote.cache` forwards a loopback port of the machine to it. Keep it optional; a refused forward only warns.
 - Live cloud tests cost money and are not in CI. Unit tests use an in-process SSH server (`internal/cloud/cloud_test.go`) and skip on Windows.
 

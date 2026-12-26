@@ -7,7 +7,10 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +34,7 @@ type fakeProvider struct {
 	deleteErr   error
 	wrongKey    bool
 	retries     int
+	cache       func(string) (string, []string, func(), error)
 	maxDuration time.Duration
 
 	mu      sync.Mutex
@@ -101,11 +105,11 @@ func (p *fakeProvider) dropConnections() {
 }
 
 func serve(conn net.Conn, config *ssh.ServerConfig) {
-	_, chans, reqs, err := ssh.NewServerConn(conn, config)
+	server, chans, reqs, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
 	}
-	go ssh.DiscardRequests(reqs)
+	go forwards(server, reqs)
 	for newChannel := range chans {
 		channel, requests, err := newChannel.Accept()
 		if err != nil {
@@ -127,6 +131,50 @@ func serve(conn net.Conn, config *ssh.ServerConfig) {
 					status := struct{ Status uint32 }{uint32(cmd.ProcessState.ExitCode())}
 					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(status))
 					channel.Close()
+				}()
+			}
+		}()
+	}
+}
+
+// forwards serves "tcpip-forward": it listens here and hands each connection to the client.
+func forwards(server *ssh.ServerConn, reqs <-chan *ssh.Request) {
+	for req := range reqs {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if req.Type != "tcpip-forward" || err != nil {
+			_ = req.Reply(false, nil)
+			continue
+		}
+		port := uint32(l.Addr().(*net.TCPAddr).Port)
+		_ = req.Reply(true, ssh.Marshal(struct{ Port uint32 }{port}))
+		go func() {
+			_ = server.Wait()
+			l.Close()
+		}()
+		go func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				channel, requests, err := server.OpenChannel("forwarded-tcpip", ssh.Marshal(struct {
+					Addr       string
+					Port       uint32
+					OriginAddr string
+					OriginPort uint32
+				}{"127.0.0.1", port, "127.0.0.1", uint32(conn.RemoteAddr().(*net.TCPAddr).Port)}))
+				if err != nil {
+					conn.Close()
+					continue
+				}
+				go ssh.DiscardRequests(requests)
+				go func() {
+					_, _ = io.Copy(channel, conn)
+					channel.Close()
+				}()
+				go func() {
+					_, _ = io.Copy(conn, channel)
+					conn.Close()
 				}()
 			}
 		}()
@@ -171,6 +219,7 @@ func runOnFake(ctx context.Context, t *testing.T, p *fakeProvider, runner string
 		Args:        []string{"push", "--input=it's $HOME"},
 		ArtifactDir: artifacts,
 		Retries:     p.retries,
+		Cache:       p.cache,
 		RunID:       "1",
 		Stdout:      &out,
 		Stderr:      &out,
@@ -236,6 +285,22 @@ func TestRunDeletesMachineAfterFailure(t *testing.T) {
 		require.ErrorContains(t, err, "lost the cloud machine")
 		assert.Equal(t, p.created, p.deleted)
 	})
+}
+
+func TestRunTunnelsTheCacheServer(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("from-this-computer"))
+	}))
+	defer local.Close()
+	stopped := false
+	p := &fakeProvider{cache: func(url string) (string, []string, func(), error) {
+		return local.Listener.Addr().String(), []string{url}, func() { stopped = true }, nil
+	}}
+	// The runner gets the URL on the machine as its first argument.
+	out, _, err := runOnFake(context.Background(), t, p, `curl -fsS "$1"`)
+	require.NoError(t, err)
+	assert.Contains(t, out, "from-this-computer")
+	assert.True(t, stopped)
 }
 
 func TestRunRetriesAfterALostMachine(t *testing.T) {

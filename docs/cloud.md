@@ -184,6 +184,23 @@ gcloud compute instances list --filter="labels.gotcontext-actions=ephemeral"
 Nothing persistent is created: no disks that outlive the VM, no volumes, no
 firewall rules, no service accounts.
 
+## Caches
+
+What `actions/cache` saves is kept on this computer, in the same store that
+local runs use (`--cache-server-path`), so the next machine restores it. The
+machine reaches the store through the SSH connection of the run. No bucket,
+no credentials on the machine, no cost while nothing runs.
+
+- The content travels over this computer's internet connection. For a large
+  cache on a slow line, `--no-cache-server` can be faster.
+- A job with `container:` cannot reach the store and starts without a cache.
+- A cache saved on gcp is not found on runpod and the other way round when
+  the two compress differently, which `actions/cache` treats as two caches.
+- With `--cloud-github`, GitHub's own runner uses GitHub's cache service
+  instead, as on a GitHub-hosted runner.
+- Workflow code on the machine can read and replace what is in the store,
+  as it can in a local run.
+
 ## Cost
 
 List prices read from the providers' own price APIs on 2026-12-25
@@ -248,4 +265,5 @@ Two things to know:
 - The repository is uploaded as files, the same set a local run copies into
   the job container. With `--no-skip-checkout`, `actions/checkout` fetches
   from the remote instead.
-- Caches do not survive the machine, so every run starts cold.
+- Only `actions/cache` content outlives the machine, see "Caches". Images and
+  action downloads are fetched again on every machine.
