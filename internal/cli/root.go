@@ -18,10 +18,8 @@ import (
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/adrg/xdg"
-	"github.com/andreaskoch/go-fswatch"
 	"github.com/joho/godotenv"
 	docker_container "github.com/moby/moby/api/types/container"
-	gitignore "github.com/sabhiram/go-gitignore"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/cobra/doc"
@@ -409,6 +407,19 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		if input.cloud.github != "" {
 			return serveGitHub(ctx, cmd, input)
 		}
+		run := workflowExecutor(cmd, args, input)
+		if input.watch && !input.validate && !input.list && !input.graph && input.cloud.provider == "" {
+			return watchAndRun(ctx, input.Workdir(), run)
+		}
+		return run(ctx)
+	}
+}
+
+func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.Executor {
+	return func(ctx context.Context) (runErr error) {
+		// Resolved paths, endpoints, and run IDs belong to one invocation.
+		current := *options
+		input := &current
 		planner, err := model.NewWorkflowPlanner(input.WorkflowsPath(), input.noWorkflowRecurse, input.strict)
 		if err != nil {
 			return err
@@ -645,25 +656,23 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		config.ArtifactServerPort = artifactPort
 
 		const cacheURLKey = "ACTIONS_CACHE_URL"
-		var cacheHandler *artifactcache.Handler
 		if !input.noCacheServer && envs[cacheURLKey] == "" {
-			var err error
-			cacheHandler, err = artifactcache.StartHandler(input.cacheServerPath, input.cacheServerExternalURL, input.cacheServerAddr, input.cacheServerPort, common.Logger(ctx))
+			cacheHandler, err := artifactcache.StartHandler(input.cacheServerPath, input.cacheServerExternalURL, input.cacheServerAddr, input.cacheServerPort, common.Logger(ctx))
 			if err != nil {
 				return err
 			}
+			defer func() { runErr = errors.Join(runErr, cacheHandler.Close()) }()
 			envs[cacheURLKey] = cacheHandler.ExternalURL() + "/"
 		}
 
-		var oidcServer *oidc.Server
 		if input.oidcMock {
-			var err error
-			oidcServer, err = oidc.Start(map[string]any{
+			oidcServer, err := oidc.Start(map[string]any{
 				"repository": envs["GITHUB_REPOSITORY"],
 			})
 			if err != nil {
 				return err
 			}
+			defer func() { runErr = errors.Join(runErr, oidcServer.Close()) }()
 			envs["ACTIONS_ID_TOKEN_REQUEST_URL"] = oidcServer.RequestURL()
 			if envs["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == "" {
 				envs["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "act-oidc-mock-token"
@@ -671,29 +680,8 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			common.Logger(ctx).Infof("OIDC mock listening at %s (not trusted by cloud providers)", oidcServer.URL)
 		}
 
-		ctx = common.WithDryrun(ctx, input.dryrun)
-		if input.watch {
-			err = watchAndRun(ctx, r.NewPlanExecutor(plan))
-			if err != nil {
-				return err
-			}
-			return plannerErr
-		}
-
-		executor := r.NewPlanExecutor(plan).Finally(func(_ context.Context) error {
-			if cacheHandler != nil {
-				_ = cacheHandler.Close()
-			}
-			if oidcServer != nil {
-				_ = oidcServer.Close()
-			}
-			return nil
-		})
-		err = executor(ctx)
-		if err != nil {
-			return err
-		}
-		return plannerErr
+		err = r.NewPlanExecutor(plan)(common.WithDryrun(ctx, input.dryrun))
+		return errors.Join(err, plannerErr)
 	}
 }
 
@@ -772,55 +760,6 @@ func defaultImageSurvey(actrc string) error {
 	err = f.Close()
 	if err != nil {
 		return err
-	}
-
-	return nil
-}
-
-func watchAndRun(ctx context.Context, fn common.Executor) error {
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-
-	ignoreFile := filepath.Join(dir, ".gitignore")
-	ignore := &gitignore.GitIgnore{}
-	if info, err := os.Stat(ignoreFile); err == nil && !info.IsDir() {
-		ignore, err = gitignore.CompileIgnoreFile(ignoreFile)
-		if err != nil {
-			return fmt.Errorf("compile %q: %w", ignoreFile, err)
-		}
-	}
-
-	folderWatcher := fswatch.NewFolderWatcher(
-		dir,
-		true,
-		ignore.MatchesPath,
-		2, // 2 seconds
-	)
-
-	folderWatcher.Start()
-	defer folderWatcher.Stop()
-
-	// run once before watching
-	if err := fn(ctx); err != nil {
-		return err
-	}
-
-	earlyCancelCtx, cancel := common.EarlyCancelContext(ctx)
-	defer cancel()
-
-	for folderWatcher.IsRunning() {
-		log.Debugf("Watching %s for changes", dir)
-		select {
-		case <-earlyCancelCtx.Done():
-			return nil
-		case changes := <-folderWatcher.ChangeDetails():
-			log.Debugf("%s", changes.String())
-			if err := fn(ctx); err != nil {
-				return err
-			}
-		}
 	}
 
 	return nil
