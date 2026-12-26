@@ -16,6 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDispatcherImage(t *testing.T) {
+	require.Regexp(t, `^ghcr\.io/actions/actions-runner:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$`, RunnerImage)
+	require.Contains(t, gcpRunnerScript, " "+RunnerImage+" ")
+}
+
 func TestGitHubRunnerWants(t *testing.T) {
 	g := &GitHubRunner{Kind: GCP}
 	assert.True(t, g.wants([]string{"self-hosted", "gotcontext-actions"}))

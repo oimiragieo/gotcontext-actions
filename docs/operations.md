@@ -26,7 +26,17 @@ gh attestation verify "$FILE" --repo oimiragieo/gotcontext-actions \
 A binary attestation covers the released file. Record external runner and
 job image references separately. For reproducible deployments, choose
 reviewed [image digests](https://docs.docker.com/dhi/explore/security-concepts/digests/)
-where the image selector accepts them. Some defaults use mutable tags.
+where the image selector accepts them. Locally selected job images can
+still use mutable tags.
+
+For the GCP GitHub dispatcher, update `RunnerImage` in
+`internal/cloud/github.go` with each [runner release](https://github.com/actions/runner/releases).
+Check the versioned tag with `docker buildx imagetools inspect`, confirm the
+Linux amd64 manifest and record the index digest. Retain the version before
+the digest for operators. Run `TestDispatcherImage` and the queue tests,
+then verify one ephemeral job before rolling it out. The recorded digest
+identifies the initial container image. GitHub's runner can update itself
+after startup.
 When updating MegaLinter, check the Go flavor action's `runs.image` at the
 new workflow commit and match `make lint-rest` to that image.
 
