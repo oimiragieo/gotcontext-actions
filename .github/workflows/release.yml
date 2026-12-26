@@ -28,6 +28,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Install Syft
+        run: bash .github/ci/install-syft.sh
       - name: GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -35,6 +37,8 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify checksums and dependency inventories
+        run: bash .github/ci/verify-release.sh
       # GoReleaser leaves the release as a draft (.goreleaser.yml) so it is
       # published only after attestation succeeds. A rerun reuses the draft.
       # Verify a download with:
@@ -46,6 +50,7 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.spdx.json
             dist/checksums.txt
       - name: Publish release
         env:

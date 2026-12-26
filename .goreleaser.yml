@@ -2,7 +2,7 @@ version: 2
 project_name: gotcontext-actions
 before:
   hooks:
-    - go mod tidy
+    - go mod tidy -diff
 builds:
   - main: ./cmd/gotcontext-actions
     binary: gotcontext-actions
@@ -37,9 +37,20 @@ archives:
       {{- else if eq .Arch "386" }}i386
       {{- else }}{{ .Arch }}{{ end }}
       {{- if .Arm }}v{{ .Arm }}{{ end }}
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - docs/provenance.md
+      - internal/container/DOCKER_LICENSE
+      - internal/lookpath/LICENSE
     format_overrides:
       - goos: windows
         formats: [zip]
+sboms:
+  - artifacts: archive
+    documents: ['{{ .ArtifactName }}.spdx.json']
+    args: ['$artifact', '--output', 'spdx-json=$document']
 changelog:
   # The first release has no previous tag, and would list the whole history.
   disable: '{{ eq .PreviousTag "" }}'
