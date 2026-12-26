@@ -12,10 +12,9 @@ var originalCommonSocketLocations = CommonSocketLocations
 
 func TestGetSocketAndHostWithSocket(t *testing.T) {
 	// Arrange
-	CommonSocketLocations = originalCommonSocketLocations
 	dockerHost := "unix:///my/docker/host.sock"
 	socketURI := "/path/to/my.socket"
-	os.Setenv("DOCKER_HOST", dockerHost)
+	t.Setenv("DOCKER_HOST", dockerHost)
 
 	// Act
 	ret, err := GetSocketAndHost(socketURI)
@@ -28,7 +27,7 @@ func TestGetSocketAndHostWithSocket(t *testing.T) {
 func TestGetSocketAndHostNoSocket(t *testing.T) {
 	// Arrange
 	dockerHost := "unix:///my/docker/host.sock"
-	os.Setenv("DOCKER_HOST", dockerHost)
+	t.Setenv("DOCKER_HOST", dockerHost)
 
 	// Act
 	ret, err := GetSocketAndHost("")
@@ -42,10 +41,10 @@ func TestGetSocketAndHostOnlySocket(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
+	useSocketLocations(t, originalCommonSocketLocations...)
 	// Arrange
 	socketURI := "/path/to/my.socket"
-	os.Unsetenv("DOCKER_HOST")
-	CommonSocketLocations = originalCommonSocketLocations
+	unsetDockerHost(t)
 	defaultSocket, defaultSocketFound := socketLocation()
 
 	// Act
@@ -60,9 +59,8 @@ func TestGetSocketAndHostOnlySocket(t *testing.T) {
 
 func TestGetSocketAndHostDontMount(t *testing.T) {
 	// Arrange
-	CommonSocketLocations = originalCommonSocketLocations
 	dockerHost := "unix:///my/docker/host.sock"
-	os.Setenv("DOCKER_HOST", dockerHost)
+	t.Setenv("DOCKER_HOST", dockerHost)
 
 	// Act
 	ret, err := GetSocketAndHost("-")
@@ -76,9 +74,9 @@ func TestGetSocketAndHostNoHostNoSocket(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
+	useSocketLocations(t, originalCommonSocketLocations...)
 	// Arrange
-	CommonSocketLocations = originalCommonSocketLocations
-	os.Unsetenv("DOCKER_HOST")
+	unsetDockerHost(t)
 	defaultSocket, found := socketLocation()
 
 	// Act
@@ -95,14 +93,13 @@ func TestGetSocketAndHostNoHostNoSocket(t *testing.T) {
 // > This happens if neither DOCKER_HOST nor --container-daemon-socket has a value, but socketLocation() returns a URI
 func TestGetSocketAndHostNoHostNoSocketDefaultLocation(t *testing.T) {
 	// Arrange
-	mySocketFile, tmpErr := os.CreateTemp("", "act-*.sock")
-	mySocket := mySocketFile.Name()
+	mySocket := filepath.Join(t.TempDir(), "act.sock")
+	if err := os.WriteFile(mySocket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	unixSocket := "unix://" + filepath.ToSlash(mySocket)
-	defer os.RemoveAll(mySocket)
-	assert.NoError(t, tmpErr)
-	os.Unsetenv("DOCKER_HOST")
-
-	CommonSocketLocations = []string{mySocket}
+	unsetDockerHost(t)
+	useSocketLocations(t, mySocket)
 	defaultSocket, found := socketLocation()
 
 	// Act
@@ -117,9 +114,9 @@ func TestGetSocketAndHostNoHostNoSocketDefaultLocation(t *testing.T) {
 
 func TestGetSocketAndHostNoHostInvalidSocket(t *testing.T) {
 	// Arrange
-	os.Unsetenv("DOCKER_HOST")
+	unsetDockerHost(t)
 	mySocket := "/my/socket/path.sock"
-	CommonSocketLocations = []string{"/unusual", "/socket", "/location"}
+	useSocketLocations(t, filepath.Join(t.TempDir(), "missing.sock"))
 	defaultSocket, found := socketLocation()
 
 	// Act
@@ -135,8 +132,8 @@ func TestGetSocketAndHostNoHostInvalidSocket(t *testing.T) {
 func TestGetSocketAndHostOnlySocketValidButUnusualLocation(t *testing.T) {
 	// Arrange
 	socketURI := "unix:///path/to/my.socket"
-	CommonSocketLocations = []string{"/unusual", "/location"}
-	os.Unsetenv("DOCKER_HOST")
+	useSocketLocations(t, filepath.Join(t.TempDir(), "missing.sock"))
+	unsetDockerHost(t)
 	defaultSocket, found := socketLocation()
 
 	// Act
@@ -149,4 +146,30 @@ func TestGetSocketAndHostOnlySocketValidButUnusualLocation(t *testing.T) {
 	// Sane default
 	assert.Nil(t, err, "Expect no error from GetSocketAndHost")
 	assert.Equal(t, socketURI, ret.Host, "Expect host to default to unusual socket")
+}
+
+func TestSocketFixtureRestoresState(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///fixture")
+	previous := CommonSocketLocations
+	t.Cleanup(func() { CommonSocketLocations = previous })
+	CommonSocketLocations = []string{"fixture"}
+	t.Run("discover", TestGetSocketAndHostNoHostNoSocketDefaultLocation)
+	assert.Equal(t, "unix:///fixture", os.Getenv("DOCKER_HOST"))
+	assert.Equal(t, []string{"fixture"}, CommonSocketLocations)
+}
+
+func unsetDockerHost(t *testing.T) {
+	t.Helper()
+	// LookupEnv treats an empty value as present. Save it for cleanup, then unset.
+	t.Setenv("DOCKER_HOST", "")
+	if err := os.Unsetenv("DOCKER_HOST"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func useSocketLocations(t *testing.T, locations ...string) {
+	t.Helper()
+	previous := CommonSocketLocations
+	t.Cleanup(func() { CommonSocketLocations = previous })
+	CommonSocketLocations = locations
 }
