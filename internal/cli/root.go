@@ -425,25 +425,7 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			return err
 		}
 
-		if input.cloud.provider != "" {
-			log.Debugf("Using %s instead of a local docker host", input.cloud.provider)
-		} else if ret, err := container.GetSocketAndHost(input.containerDaemonSocket); err != nil {
-			log.Warnf("Couldn't get a valid docker connection: %+v", err)
-		} else {
-			os.Setenv("DOCKER_HOST", ret.Host)
-			input.containerDaemonSocket = ret.Socket
-			log.Infof("Using docker host '%s', and daemon socket '%s'", ret.Host, ret.Socket)
-		}
-
-		if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && input.containerArchitecture == "" {
-			l := log.New()
-			l.SetFormatter(&log.TextFormatter{
-				DisableQuote:     true,
-				DisableTimestamp: true,
-			})
-			l.Warnf(" \U000026A0 You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. \U000026A0 \n")
-		}
-
+		input.configureDocker()
 		run := workflowRun{plan: plan, eventName: eventName, eventData: eventData}
 		if err := run.loadInputs(ctx, input); err != nil {
 			return err
@@ -461,38 +443,9 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			return err
 		}
 
-		// Check if platforms flag is set, if not, run default image survey
-		if len(input.platforms) == 0 {
-			cfgFound := false
-			cfgLocations := configLocations()
-			for _, v := range cfgLocations {
-				if _, err := os.Stat(v); err == nil {
-					cfgFound = true
-				}
-			}
-			// Without a terminal nobody can answer, so fall back to the built-in images.
-			if !cfgFound && len(cfgLocations) > 0 && term.IsTerminal(int(os.Stdin.Fd())) {
-				// The first config location refers to the global config folder one
-				if err := defaultImageSurvey(cfgLocations[0]); err != nil {
-					return err
-				}
-				input.platforms = readArgsFile(cfgLocations[0], true)
-			}
+		if err := input.preparePlatforms(); err != nil {
+			return err
 		}
-		deprecationWarning := "--%s is deprecated and will be removed soon, please switch to cli: `--container-options \"%[2]s\"` or `.actrc`: `--container-options %[2]s`."
-		if input.privileged {
-			log.Warnf(deprecationWarning, "privileged", "--privileged")
-		}
-		if len(input.usernsMode) > 0 {
-			log.Warnf(deprecationWarning, "userns", fmt.Sprintf("--userns=%s", input.usernsMode))
-		}
-		if len(input.containerCapAdd) > 0 {
-			log.Warnf(deprecationWarning, "container-cap-add", fmt.Sprintf("--cap-add=%s", input.containerCapAdd))
-		}
-		if len(input.containerCapDrop) > 0 {
-			log.Warnf(deprecationWarning, "container-cap-drop", fmt.Sprintf("--cap-drop=%s", input.containerCapDrop))
-		}
-
 		artifactAddr, artifactServerAuthKey, err := prepareArtifactServer(cmd, input, plan)
 		if err != nil {
 			return err
@@ -614,6 +567,60 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 		err = r.NewPlanExecutor(plan)(common.WithDryrun(ctx, input.dryrun))
 		return errors.Join(err, plannerErr)
 	}
+}
+
+func (input *Input) configureDocker() {
+	if input.cloud.provider != "" {
+		log.Debugf("Using %s instead of a local docker host", input.cloud.provider)
+	} else if ret, err := container.GetSocketAndHost(input.containerDaemonSocket); err != nil {
+		log.Warnf("Couldn't get a valid docker connection: %+v", err)
+	} else {
+		os.Setenv("DOCKER_HOST", ret.Host)
+		input.containerDaemonSocket = ret.Socket
+		log.Infof("Using docker host '%s', and daemon socket '%s'", ret.Host, ret.Socket)
+	}
+
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && input.containerArchitecture == "" {
+		l := log.New()
+		l.SetFormatter(&log.TextFormatter{
+			DisableQuote:     true,
+			DisableTimestamp: true,
+		})
+		l.Warnf(" \U000026A0 You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. \U000026A0 \n")
+	}
+}
+
+func (input *Input) preparePlatforms() error {
+	if len(input.platforms) == 0 && term.IsTerminal(int(os.Stdin.Fd())) {
+		locations := configLocations()
+		found := false
+		for _, path := range locations {
+			if _, err := os.Stat(path); err == nil {
+				found = true
+				break
+			}
+		}
+		if !found && len(locations) > 0 {
+			if err := defaultImageSurvey(locations[0]); err != nil {
+				return err
+			}
+			input.platforms = readArgsFile(locations[0], true)
+		}
+	}
+	deprecationWarning := "--%s is deprecated and will be removed soon, please switch to cli: `--container-options \"%[2]s\"` or `.actrc`: `--container-options %[2]s`."
+	if input.privileged {
+		log.Warnf(deprecationWarning, "privileged", "--privileged")
+	}
+	if len(input.usernsMode) > 0 {
+		log.Warnf(deprecationWarning, "userns", fmt.Sprintf("--userns=%s", input.usernsMode))
+	}
+	if len(input.containerCapAdd) > 0 {
+		log.Warnf(deprecationWarning, "container-cap-add", fmt.Sprintf("--cap-add=%s", input.containerCapAdd))
+	}
+	if len(input.containerCapDrop) > 0 {
+		log.Warnf(deprecationWarning, "container-cap-drop", fmt.Sprintf("--cap-drop=%s", input.containerCapDrop))
+	}
+	return nil
 }
 
 func prepareArtifactServer(cmd *cobra.Command, input *Input, plan *model.Plan) (string, []byte, error) {
