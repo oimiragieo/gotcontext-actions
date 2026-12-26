@@ -437,102 +437,16 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			return errors.Join(err, plannerErr)
 		}
 
-		// check to see if the main branch was defined
-		defaultbranch, err := cmd.Flags().GetString("defaultbranch")
+		config, err := input.localConfig(cmd, run, matrixes)
 		if err != nil {
 			return err
-		}
-
-		if err := input.preparePlatforms(); err != nil {
-			return err
-		}
-		artifactAddr, artifactServerAuthKey, err := prepareArtifactServer(cmd, input, plan)
-		if err != nil {
-			return err
-		}
-
-		// run the plan
-		config := &runner.Config{
-			Actor:                              input.actor,
-			EventName:                          eventName,
-			EventPath:                          input.EventPath(),
-			EventData:                          eventData,
-			DefaultBranch:                      defaultbranch,
-			ForcePull:                          !input.actionOfflineMode && input.forcePull,
-			ForceRebuild:                       input.forceRebuild,
-			ReuseContainers:                    input.reuseContainers,
-			Workdir:                            input.Workdir(),
-			ActionCacheDir:                     input.actionCachePath,
-			ActionOfflineMode:                  input.actionOfflineMode,
-			BindWorkdir:                        input.bindWorkdir,
-			LogOutput:                          !input.noOutput,
-			JSONLogger:                         input.jsonLogger,
-			LogPrefixJobID:                     input.logPrefixJobID,
-			Env:                                run.envs,
-			Secrets:                            run.secrets,
-			Vars:                               run.vars,
-			Inputs:                             run.inputs,
-			Token:                              run.secrets["GITHUB_TOKEN"],
-			InsecureSecrets:                    input.insecureSecrets,
-			Platforms:                          input.newPlatforms(),
-			Privileged:                         input.privileged,
-			UsernsMode:                         input.usernsMode,
-			ContainerArchitecture:              input.containerArchitecture,
-			ContainerDaemonSocket:              input.containerDaemonSocket,
-			ContainerOptions:                   input.containerOptions,
-			ContainerOptionsPolicy:             input.containerOptionsPolicy,
-			UseGitIgnore:                       input.useGitIgnore,
-			GitHubInstance:                     input.githubInstance,
-			ContainerCapAdd:                    input.containerCapAdd,
-			ContainerCapDrop:                   input.containerCapDrop,
-			AutoRemove:                         input.autoRemove,
-			ArtifactServerPath:                 input.artifactServerPath,
-			ArtifactServerAddr:                 artifactAddr,
-			ArtifactServerPort:                 input.artifactServerPort,
-			ArtifactServerAuthKey:              artifactServerAuthKey,
-			NoSkipCheckout:                     input.noSkipCheckout,
-			RemoteName:                         input.remoteName,
-			ReplaceGheActionWithGithubCom:      input.replaceGheActionWithGithubCom,
-			ReplaceGheActionTokenWithGithubCom: input.replaceGheActionTokenWithGithubCom,
-			Matrix:                             matrixes,
-			ContainerNetworkMode:               docker_container.NetworkMode(input.networkName),
-			ConcurrentJobs:                     input.concurrentJobs,
-			StrictPlatforms:                    input.strictPlatforms,
-			EnvironmentSecrets:                 loadEnvironmentSecretFiles(input.environmentSecrets),
-			EnvironmentVars:                    loadEnvironmentVarFiles(input.environmentVars),
-			StepSummaryFile:                    input.stepSummaryFile,
-		}
-		if input.useNewActionCache || len(input.localRepository) > 0 {
-			if input.actionOfflineMode {
-				config.ActionCache = &runner.GoGitActionCacheOfflineMode{
-					Parent: runner.GoGitActionCache{
-						Path: config.ActionCacheDir,
-					},
-				}
-			} else {
-				config.ActionCache = &runner.GoGitActionCache{
-					Path: config.ActionCacheDir,
-				}
-			}
-			if len(input.localRepository) > 0 {
-				localRepositories := map[string]string{}
-				for _, l := range input.localRepository {
-					k, v, _ := strings.Cut(l, "=")
-					localRepositories[k] = v
-				}
-				config.ActionCache = &runner.LocalRepositoryCache{
-					Parent:            config.ActionCache,
-					LocalRepositories: localRepositories,
-					CacheDirCache:     map[string]string{},
-				}
-			}
 		}
 		r, err := runner.New(config)
 		if err != nil {
 			return err
 		}
 
-		artifactPort, cancel, err := artifacts.Serve(ctx, input.artifactServerPath, artifactAddr, input.artifactServerPort, artifactServerAuthKey)
+		artifactPort, cancel, err := artifacts.Serve(ctx, config.ArtifactServerPath, config.ArtifactServerAddr, config.ArtifactServerPort, config.ArtifactServerAuthKey)
 		if err != nil {
 			return err
 		}
@@ -621,6 +535,98 @@ func (input *Input) preparePlatforms() error {
 		log.Warnf(deprecationWarning, "container-cap-drop", fmt.Sprintf("--cap-drop=%s", input.containerCapDrop))
 	}
 	return nil
+}
+
+func (input *Input) localConfig(cmd *cobra.Command, run workflowRun, matrixes map[string]map[string]bool) (*runner.Config, error) {
+	defaultbranch, err := cmd.Flags().GetString("defaultbranch")
+	if err != nil {
+		return nil, err
+	}
+
+	if err := input.preparePlatforms(); err != nil {
+		return nil, err
+	}
+	artifactAddr, artifactServerAuthKey, err := prepareArtifactServer(cmd, input, run.plan)
+	if err != nil {
+		return nil, err
+	}
+
+	config := &runner.Config{
+		Actor:                              input.actor,
+		EventName:                          run.eventName,
+		EventPath:                          input.EventPath(),
+		EventData:                          run.eventData,
+		DefaultBranch:                      defaultbranch,
+		ForcePull:                          !input.actionOfflineMode && input.forcePull,
+		ForceRebuild:                       input.forceRebuild,
+		ReuseContainers:                    input.reuseContainers,
+		Workdir:                            input.Workdir(),
+		ActionCacheDir:                     input.actionCachePath,
+		ActionOfflineMode:                  input.actionOfflineMode,
+		BindWorkdir:                        input.bindWorkdir,
+		LogOutput:                          !input.noOutput,
+		JSONLogger:                         input.jsonLogger,
+		LogPrefixJobID:                     input.logPrefixJobID,
+		Env:                                run.envs,
+		Secrets:                            run.secrets,
+		Vars:                               run.vars,
+		Inputs:                             run.inputs,
+		Token:                              run.secrets["GITHUB_TOKEN"],
+		InsecureSecrets:                    input.insecureSecrets,
+		Platforms:                          input.newPlatforms(),
+		Privileged:                         input.privileged,
+		UsernsMode:                         input.usernsMode,
+		ContainerArchitecture:              input.containerArchitecture,
+		ContainerDaemonSocket:              input.containerDaemonSocket,
+		ContainerOptions:                   input.containerOptions,
+		ContainerOptionsPolicy:             input.containerOptionsPolicy,
+		UseGitIgnore:                       input.useGitIgnore,
+		GitHubInstance:                     input.githubInstance,
+		ContainerCapAdd:                    input.containerCapAdd,
+		ContainerCapDrop:                   input.containerCapDrop,
+		AutoRemove:                         input.autoRemove,
+		ArtifactServerPath:                 input.artifactServerPath,
+		ArtifactServerAddr:                 artifactAddr,
+		ArtifactServerPort:                 input.artifactServerPort,
+		ArtifactServerAuthKey:              artifactServerAuthKey,
+		NoSkipCheckout:                     input.noSkipCheckout,
+		RemoteName:                         input.remoteName,
+		ReplaceGheActionWithGithubCom:      input.replaceGheActionWithGithubCom,
+		ReplaceGheActionTokenWithGithubCom: input.replaceGheActionTokenWithGithubCom,
+		Matrix:                             matrixes,
+		ContainerNetworkMode:               docker_container.NetworkMode(input.networkName),
+		ConcurrentJobs:                     input.concurrentJobs,
+		StrictPlatforms:                    input.strictPlatforms,
+		EnvironmentSecrets:                 loadEnvironmentSecretFiles(input.environmentSecrets),
+		EnvironmentVars:                    loadEnvironmentVarFiles(input.environmentVars),
+		StepSummaryFile:                    input.stepSummaryFile,
+	}
+	if input.useNewActionCache || len(input.localRepository) > 0 {
+		if input.actionOfflineMode {
+			config.ActionCache = &runner.GoGitActionCacheOfflineMode{
+				Parent: runner.GoGitActionCache{
+					Path: config.ActionCacheDir,
+				},
+			}
+		} else {
+			config.ActionCache = &runner.GoGitActionCache{
+				Path: config.ActionCacheDir,
+			}
+		}
+		if len(input.localRepository) > 0 {
+			localRepositories := map[string]string{}
+			for _, l := range input.localRepository {
+				k, v, _ := strings.Cut(l, "=")
+				localRepositories[k] = v
+			}
+			config.ActionCache = &runner.LocalRepositoryCache{
+				Parent:            config.ActionCache,
+				LocalRepositories: localRepositories,
+				CacheDirCache:     map[string]string{},
+			}
+		}
+	}
+	return config, nil
 }
 
 func prepareArtifactServer(cmd *cobra.Command, input *Input, plan *model.Plan) (string, []byte, error) {
