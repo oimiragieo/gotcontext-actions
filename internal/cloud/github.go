@@ -209,116 +209,144 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 	if err != nil {
 		return fmt.Errorf("read job attempts: %w", err)
 	}
-	var (
-		mu      sync.Mutex
-		running = map[int64]bool{}
-
-		wg sync.WaitGroup
-	)
+	d := jobDispatcher{
+		runner: g, state: state, logger: logger, stop: stop,
+		running: make(map[int64]bool), machines: machines,
+	}
+	var wg sync.WaitGroup
 	for {
 		jobs, err := g.queuedJobs(ctx)
-		var oldest time.Time
-		for _, job := range jobs {
-			if !job.CreatedAt.IsZero() && (oldest.IsZero() || job.CreatedAt.Before(oldest)) {
-				oldest = job.CreatedAt
-			}
-		}
-		mu.Lock()
-		active := len(running)
-		mu.Unlock()
-		fields := logrus.Fields{"event": "cloud_queue", "queued": len(jobs), "active": active, "partial": err != nil}
-		if !oldest.IsZero() {
-			fields["oldest_ms"] = max(0, time.Since(oldest).Milliseconds())
-		}
-		logger.WithFields(fields).Debug("Dispatcher queue")
-		if err != nil && ctx.Err() == nil {
-			logger.Warnf("Could not list queued jobs: %v", err)
-		}
-		// A transient absence never resets a budget. Check at most one
-		// inactive job per poll, outside the lock, for confirmed completion.
+		d.logQueue(ctx, jobs, err)
 		if err == nil && ctx.Err() == nil {
-			queued := make(map[int64]bool, len(jobs))
-			for _, job := range jobs {
-				queued[job.ID] = true
-			}
-			var candidate int64
-			mu.Lock()
-			for id := range machines {
-				if !running[id] && !queued[id] {
-					candidate = id
-					break
-				}
-			}
-			mu.Unlock()
-			var status githubJob
-			if candidate != 0 && g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/jobs/%d", candidate), nil, &status) == nil && status.Status == "completed" {
-				if err := state.forget(candidate); err != nil {
-					stop()
-					wg.Wait()
-					return errors.Join(cleanupErr, fmt.Errorf("forget job %d: %w", candidate, err))
-				}
-				mu.Lock()
-				delete(machines, candidate)
-				mu.Unlock()
+			if err := d.forgetCompleted(ctx, jobs); err != nil {
+				stop()
+				wg.Wait()
+				return errors.Join(d.cleanupErr, err)
 			}
 		}
 		for _, job := range jobs {
-			mu.Lock()
-			start := ctx.Err() == nil && g.wants(job.Labels) && !running[job.ID] && machines[job.ID] < githubAttempts && len(running) < g.MaxMachines
-			if start {
-				running[job.ID] = true
+			if attempt := d.admit(ctx, job); attempt != 0 {
+				wg.Go(func() { d.run(ctx, job, attempt) })
 			}
-			attempt := machines[job.ID] + 1
-			mu.Unlock()
-			if !start {
-				continue
-			}
-			wg.Go(func() {
-				var machine string
-				var started time.Time
-				entry := logger.WithFields(logrus.Fields{"run_id": job.RunID, "job_id": job.ID, "attempt": attempt})
-				err := g.runJob(ctx, job, state, func(name string) error {
-					if err := state.reserve(name, job.ID, attempt); err != nil {
-						return err
-					}
-					mu.Lock()
-					machines[job.ID] = attempt
-					mu.Unlock()
-					machine = name
-					started = time.Now()
-					entry.WithFields(logrus.Fields{"event": "cloud_machine_start", "machine": machine}).Info("Starting cloud machine")
-					return nil
-				})
-				if machine != "" {
-					outcome := "finished"
-					switch {
-					case errors.Is(err, errStillBilling):
-						outcome = "teardown_failed"
-					case errors.Is(err, errDispatcherState):
-						outcome = "state_failed"
-					case errors.Is(err, context.Canceled):
-						outcome = "canceled"
-					case err != nil:
-						outcome = "failed"
-					}
-					entry.WithFields(logrus.Fields{"event": "cloud_machine_finish", "machine": machine, "duration_ms": time.Since(started).Milliseconds(), "outcome": outcome}).Info("Cloud machine finished")
-				}
-				mu.Lock()
-				defer mu.Unlock()
-				delete(running, job.ID)
-				if errors.Is(err, errStillBilling) || errors.Is(err, errDispatcherState) {
-					// Never admit more work after losing track of a billable resource.
-					cleanupErr = errors.Join(cleanupErr, err)
-					stop()
-				} else if err != nil && ctx.Err() == nil {
-					logger.Errorf("Job %q (%d), machine %d of %d: %v", job.Name, job.ID, attempt, githubAttempts, err)
-				}
-			})
 		}
 		if sleep(ctx, githubPollDelay) != nil {
 			wg.Wait()
-			return cleanupErr
+			return d.cleanupErr
 		}
+	}
+}
+
+type jobDispatcher struct {
+	runner *GitHubRunner
+	state  *dispatcherState
+	logger *logrus.Entry
+	stop   context.CancelFunc
+
+	// mu protects the maps and cleanupErr until all workers have returned.
+	mu         sync.Mutex
+	running    map[int64]bool
+	machines   map[int64]int
+	cleanupErr error
+}
+
+func (d *jobDispatcher) logQueue(ctx context.Context, jobs []githubJob, err error) {
+	var oldest time.Time
+	for _, job := range jobs {
+		if !job.CreatedAt.IsZero() && (oldest.IsZero() || job.CreatedAt.Before(oldest)) {
+			oldest = job.CreatedAt
+		}
+	}
+	d.mu.Lock()
+	active := len(d.running)
+	d.mu.Unlock()
+	fields := logrus.Fields{"event": "cloud_queue", "queued": len(jobs), "active": active, "partial": err != nil}
+	if !oldest.IsZero() {
+		fields["oldest_ms"] = max(0, time.Since(oldest).Milliseconds())
+	}
+	d.logger.WithFields(fields).Debug("Dispatcher queue")
+	if err != nil && ctx.Err() == nil {
+		d.logger.Warnf("Could not list queued jobs: %v", err)
+	}
+}
+
+// A transient absence never resets a budget. Check at most one
+// inactive job per poll, outside the lock, for confirmed completion.
+func (d *jobDispatcher) forgetCompleted(ctx context.Context, jobs []githubJob) error {
+	queued := make(map[int64]bool, len(jobs))
+	for _, job := range jobs {
+		queued[job.ID] = true
+	}
+	var candidate int64
+	d.mu.Lock()
+	for id := range d.machines {
+		if !d.running[id] && !queued[id] {
+			candidate = id
+			break
+		}
+	}
+	d.mu.Unlock()
+	var status githubJob
+	if candidate != 0 && d.runner.call(ctx, http.MethodGet, fmt.Sprintf("/actions/jobs/%d", candidate), nil, &status) == nil && status.Status == "completed" {
+		if err := d.state.forget(candidate); err != nil {
+			return fmt.Errorf("forget job %d: %w", candidate, err)
+		}
+		d.mu.Lock()
+		delete(d.machines, candidate)
+		d.mu.Unlock()
+	}
+	return nil
+}
+
+// admit reserves a worker slot. Only starting the machine spends an attempt.
+func (d *jobDispatcher) admit(ctx context.Context, job githubJob) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ctx.Err() != nil || !d.runner.wants(job.Labels) || d.running[job.ID] || d.machines[job.ID] >= githubAttempts || len(d.running) >= d.runner.MaxMachines {
+		return 0
+	}
+	d.running[job.ID] = true
+	return d.machines[job.ID] + 1
+}
+
+func (d *jobDispatcher) run(ctx context.Context, job githubJob, attempt int) {
+	var machine string
+	var started time.Time
+	entry := d.logger.WithFields(logrus.Fields{"run_id": job.RunID, "job_id": job.ID, "attempt": attempt})
+	err := d.runner.runJob(ctx, job, d.state, func(name string) error {
+		if err := d.state.reserve(name, job.ID, attempt); err != nil {
+			return err
+		}
+		d.mu.Lock()
+		d.machines[job.ID] = attempt
+		d.mu.Unlock()
+		machine = name
+		started = time.Now()
+		entry.WithFields(logrus.Fields{"event": "cloud_machine_start", "machine": machine}).Info("Starting cloud machine")
+		return nil
+	})
+	if machine != "" {
+		outcome := "finished"
+		switch {
+		case errors.Is(err, errStillBilling):
+			outcome = "teardown_failed"
+		case errors.Is(err, errDispatcherState):
+			outcome = "state_failed"
+		case errors.Is(err, context.Canceled):
+			outcome = "canceled"
+		case err != nil:
+			outcome = "failed"
+		}
+		entry.WithFields(logrus.Fields{"event": "cloud_machine_finish", "machine": machine, "duration_ms": time.Since(started).Milliseconds(), "outcome": outcome}).Info("Cloud machine finished")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.running, job.ID)
+	if errors.Is(err, errStillBilling) || errors.Is(err, errDispatcherState) {
+		// Never admit more work after losing track of a billable resource.
+		d.cleanupErr = errors.Join(d.cleanupErr, err)
+		d.stop()
+	} else if err != nil && ctx.Err() == nil {
+		d.logger.Errorf("Job %q (%d), machine %d of %d: %v", job.Name, job.ID, attempt, githubAttempts, err)
 	}
 }
 

@@ -45,7 +45,7 @@ func TestRegistrationFailuresDoNotSpendMachineBudget(t *testing.T) {
 		})
 		mux.HandleFunc("POST /repos/o/r/actions/runners/generate-jitconfig", func(w http.ResponseWriter, _ *http.Request) {
 			if attempts.Add(1) <= 3 && round == 0 {
-				http.Error(w, "unavailable", 503)
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			_, _ = w.Write([]byte(`{"runner":{"id":7},"encoded_jit_config":"test"}`))
