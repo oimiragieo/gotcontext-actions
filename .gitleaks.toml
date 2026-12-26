@@ -2,7 +2,8 @@
 useDefault = true
 
 [allowlist]
-description = "Test fixture bundled dependencies"
+description = "Test fixtures: bundled dependencies, and a Docker config holding the text username:password"
 paths = [
 	'''(pkg|internal)/runner/testdata/actions/.*/dist/.*\.js''',
+	'''internal/container/testdata/docker-pull-options/config\.json''',
 ]
