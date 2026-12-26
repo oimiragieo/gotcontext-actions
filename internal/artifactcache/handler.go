@@ -110,7 +110,7 @@ func StartHandler(dir, customExternalURL string, outboundIP string, port uint16,
 
 	h.gcCache()
 
-	listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", h.outboundIP, port))
+	listener, err := net.Listen("tcp", net.JoinHostPort(h.outboundIP, strconv.Itoa(int(port))))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (h *Handler) ExternalURL() string {
 	if h.customExternalURL != "" {
 		return h.customExternalURL + "/" + h.token
 	}
-	return fmt.Sprintf("http://%s:%d/%s", h.outboundIP, h.GetActualPort(), h.token)
+	return "http://" + net.JoinHostPort(h.outboundIP, strconv.Itoa(h.GetActualPort())) + "/" + h.token
 }
 
 func (h *Handler) Close() error {

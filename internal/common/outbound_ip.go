@@ -6,6 +6,11 @@ import (
 	"strings"
 )
 
+type outboundAddress struct {
+	net.IP
+	net.Interface
+}
+
 // GetOutboundIP returns an outbound IP address of this machine.
 // It tries to access the internet and returns the local IP address of the connection.
 // If the machine cannot access the internet, it returns a preferred IP address from network interfaces.
@@ -20,11 +25,7 @@ func GetOutboundIP() net.IP {
 
 	// So the machine cannot access the internet. Pick an IP address from network interfaces.
 	if ifs, err := net.Interfaces(); err == nil {
-		type IP struct {
-			net.IP
-			net.Interface
-		}
-		var ips []IP
+		var ips []outboundAddress
 		for _, i := range ifs {
 			if addrs, err := i.Addrs(); err == nil {
 				for _, addr := range addrs {
@@ -36,39 +37,45 @@ func GetOutboundIP() net.IP {
 						ip = v.IP
 					}
 					if ip.IsGlobalUnicast() {
-						ips = append(ips, IP{ip, i})
+						ips = append(ips, outboundAddress{ip, i})
 					}
 				}
 			}
 		}
-		if len(ips) > 1 {
-			sort.Slice(ips, func(i, j int) bool {
-				ifi := ips[i].Interface
-				ifj := ips[j].Interface
+		return preferredIP(ips)
+	}
 
-				// ethernet is preferred
-				if vi, vj := strings.HasPrefix(ifi.Name, "e"), strings.HasPrefix(ifj.Name, "e"); vi != vj {
-					return vi
-				}
+	return nil
+}
 
-				ipi := ips[i].IP
-				ipj := ips[j].IP
+func preferredIP(ips []outboundAddress) net.IP {
+	if len(ips) > 0 {
+		sort.Slice(ips, func(i, j int) bool {
+			ifi := ips[i].Interface
+			ifj := ips[j].Interface
 
-				// IPv4 is preferred
-				if vi, vj := ipi.To4() != nil, ipj.To4() != nil; vi != vj {
-					return vi
-				}
+			// ethernet is preferred
+			if vi, vj := strings.HasPrefix(ifi.Name, "e"), strings.HasPrefix(ifj.Name, "e"); vi != vj {
+				return vi
+			}
 
-				// en0 is preferred to en1
-				if ifi.Name != ifj.Name {
-					return ifi.Name < ifj.Name
-				}
+			ipi := ips[i].IP
+			ipj := ips[j].IP
 
-				// fallback
-				return ipi.String() < ipj.String()
-			})
-			return ips[0].IP
-		}
+			// IPv4 is preferred
+			if vi, vj := ipi.To4() != nil, ipj.To4() != nil; vi != vj {
+				return vi
+			}
+
+			// en0 is preferred to en1
+			if ifi.Name != ifj.Name {
+				return ifi.Name < ifj.Name
+			}
+
+			// fallback
+			return ipi.String() < ipj.String()
+		})
+		return ips[0].IP
 	}
 
 	return nil
