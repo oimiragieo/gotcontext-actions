@@ -2,6 +2,8 @@ package container
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/docker/cli/cli/config"
@@ -37,11 +39,16 @@ func TestCleanImage(t *testing.T) {
 func TestGetImagePullOptions(t *testing.T) {
 	ctx := context.Background()
 
-	config.SetDir("/non-existent/docker")
+	// An empty config still lets Docker discover the host's credential helper.
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	original := config.Dir()
+	t.Cleanup(func() { config.SetDir(original) })
+	config.SetDir(empty)
 
 	options, err := getImagePullOptions(ctx, NewDockerPullExecutorInput{})
 	assert.Nil(t, err, "Failed to create ImagePullOptions")
-	assert.Equal(t, "", options.RegistryAuth, "RegistryAuth should be empty if no username or password is set")
+	assertRegistryAuth(t, "", options.RegistryAuth)
 
 	options, err = getImagePullOptions(ctx, NewDockerPullExecutorInput{
 		Image:    "",
@@ -49,7 +56,7 @@ func TestGetImagePullOptions(t *testing.T) {
 		Password: "password",
 	})
 	assert.Nil(t, err, "Failed to create ImagePullOptions")
-	assert.Equal(t, "eyJ1c2VybmFtZSI6InVzZXJuYW1lIiwicGFzc3dvcmQiOiJwYXNzd29yZCJ9", options.RegistryAuth, "Username and Password should be provided")
+	assertRegistryAuth(t, "eyJ1c2VybmFtZSI6InVzZXJuYW1lIiwicGFzc3dvcmQiOiJwYXNzd29yZCJ9", options.RegistryAuth)
 
 	config.SetDir("testdata/docker-pull-options")
 
@@ -57,5 +64,25 @@ func TestGetImagePullOptions(t *testing.T) {
 		Image: "nektos/act",
 	})
 	assert.Nil(t, err, "Failed to create ImagePullOptions")
-	assert.Equal(t, "eyJ1c2VybmFtZSI6InVzZXJuYW1lIiwicGFzc3dvcmQiOiJwYXNzd29yZFxuIiwic2VydmVyYWRkcmVzcyI6Imh0dHBzOi8vaW5kZXguZG9ja2VyLmlvL3YxLyJ9", options.RegistryAuth, "RegistryAuth should be taken from local docker config")
+	assertRegistryAuth(t, "eyJ1c2VybmFtZSI6InVzZXJuYW1lIiwicGFzc3dvcmQiOiJwYXNzd29yZFxuIiwic2VydmVyYWRkcmVzcyI6Imh0dHBzOi8vaW5kZXguZG9ja2VyLmlvL3YxLyJ9", options.RegistryAuth)
+}
+
+type authFailure struct{ strings.Builder }
+
+func (f *authFailure) Errorf(format string, args ...any) {
+	fmt.Fprintf(&f.Builder, format, args...)
+}
+
+func TestRegistryAuthFailureIsPrivate(t *testing.T) {
+	var failure authFailure
+	assertRegistryAuth(&failure, "expected-sentinel", "actual-sentinel")
+	if failure.Len() == 0 || strings.Contains(failure.String(), "sentinel") {
+		t.Fatal("registry auth mismatches must fail without disclosing either value")
+	}
+}
+
+func assertRegistryAuth(t assert.TestingT, want, got string) {
+	if want != got {
+		t.Errorf("unexpected registry authentication")
+	}
 }
