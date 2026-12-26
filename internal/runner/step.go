@@ -136,9 +136,14 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 			rc.StepResults[rc.CurrentStep] = stepResult
 		}
 
+		fail := func(err error) error {
+			stepResult.Outcome = model.StepStatusFailure
+			stepResult.Conclusion = model.StepStatusFailure
+			return err
+		}
 		err := setupEnv(ctx, step)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 
 		cctx := common.JobCancelContext(ctx)
@@ -182,7 +187,7 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 		summaryFileCommand := path.Join("workflow", "SUMMARY.md")
 		(*step.getEnv())["GITHUB_STEP_SUMMARY"] = path.Join(actPath, summaryFileCommand)
 
-		_ = rc.JobContainer.Copy(actPath, &container.FileEntry{
+		if err := rc.JobContainer.Copy(actPath, &container.FileEntry{
 			Name: outputFileCommand,
 			Mode: 0o666,
 		}, &container.FileEntry{
@@ -197,7 +202,9 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 		}, &container.FileEntry{
 			Name: summaryFileCommand,
 			Mode: 0o666,
-		})(ctx)
+		})(ctx); err != nil {
+			return fail(err)
+		}
 
 		stepCtx, cancelStepCtx := context.WithCancel(ctx)
 		defer cancelStepCtx()
@@ -209,9 +216,7 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 		err = executor(stepCtx)
 		executionTime := time.Since(startTime)
 
-		if err == nil {
-			logger.WithFields(logrus.Fields{"executionTime": executionTime, "stepResult": stepResult.Outcome}).Infof("  \u2705  Success - %s %s [%s]", stage, stepString, executionTime)
-		} else {
+		if err != nil {
 			stepResult.Outcome = model.StepStatusFailure
 
 			continueOnError, parseErr := isContinueOnError(ctx, stepModel.RawContinueOnError, step, stage)
@@ -237,7 +242,13 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 		ferrors = append(ferrors, processRunnerEnvFileCommand(ctx, outputFileCommand, rc, rc.setOutput))
 		ferrors = append(ferrors, processRunnerSummaryCommand(ctx, summaryFileCommand, rc))
 		ferrors = append(ferrors, rc.UpdateExtraPath(ctx, path.Join(actPath, pathFileCommand)))
-		return errors.Join(ferrors...)
+		if err := errors.Join(ferrors...); err != nil {
+			return fail(err)
+		}
+		if stepResult.Outcome == model.StepStatusSuccess {
+			logger.WithFields(logrus.Fields{"executionTime": executionTime, "stepResult": stepResult.Outcome}).Infof("  \u2705  Success - %s %s [%s]", stage, stepString, executionTime)
+		}
+		return nil
 	}
 }
 
