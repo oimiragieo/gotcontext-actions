@@ -38,7 +38,7 @@ func TestStorageDoesNotFollowSymlinksOutOfRoot(t *testing.T) {
 	_, err = os.Stat(filepath.Join(outside, "0000000000000000"))
 	assert.True(t, os.IsNotExist(err))
 
-	s.Remove(7)
+	assert.Error(t, s.Remove(7))
 	_, err = os.Stat(filepath.Join(outside, "7"))
 	assert.NoError(t, err)
 }
