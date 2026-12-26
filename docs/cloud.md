@@ -98,8 +98,11 @@ default project. Use one unit per repository and per cloud.
 - A job that is cancelled before a runner takes it has its machine deleted
   within about 30 seconds. `--cloud-max-duration` still applies to every
   machine.
-- A job is retried on a new machine up to three times if its machine fails
-  before running it.
+- Each GitHub job ID can start at most three machines, including retries
+  after a dispatcher restart. Registration failures spend no attempts.
+  The dispatcher records each attempt immediately before asking the provider
+  for a machine, so an interruption then can spend an attempt even if no
+  machine starts. Only confirmed job completion clears the record.
 - On gcp the runner runs in GitHub's `actions-runner` image with access to
   the VM's Docker, so `container:`, `services:` and `docker` commands work.
   That image is small: install tools with `setup-*` actions or use

@@ -201,33 +201,71 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 	}
 	logger.Infof("\u2601  Waiting for jobs of %s with runs-on: [%s]", g.Repo, strings.Join([]string{"self-hosted", Label, g.Kind}, ", "))
 
+	machines, err := state.attempts()
+	if err != nil {
+		return fmt.Errorf("read job attempts: %w", err)
+	}
 	var (
 		mu      sync.Mutex
 		running = map[int64]bool{}
-		// Every machine counts, also one that ran another job, so that a job
-		// which stays queued cannot start machines without end.
-		machines = map[int64]int{}
-		wg       sync.WaitGroup
+
+		wg sync.WaitGroup
 	)
 	for {
 		jobs, err := g.queuedJobs(ctx)
 		if err != nil && ctx.Err() == nil {
 			logger.Warnf("Could not list queued jobs: %v", err)
 		}
+		// A transient absence never resets a budget. Check at most one
+		// inactive job per poll, outside the lock, for confirmed completion.
+		if err == nil && ctx.Err() == nil {
+			queued := make(map[int64]bool, len(jobs))
+			for _, job := range jobs {
+				queued[job.ID] = true
+			}
+			var candidate int64
+			mu.Lock()
+			for id := range machines {
+				if !running[id] && !queued[id] {
+					candidate = id
+					break
+				}
+			}
+			mu.Unlock()
+			var status githubJob
+			if candidate != 0 && g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/jobs/%d", candidate), nil, &status) == nil && status.Status == "completed" {
+				if err := state.forget(candidate); err != nil {
+					stop()
+					wg.Wait()
+					return errors.Join(cleanupErr, fmt.Errorf("forget job %d: %w", candidate, err))
+				}
+				mu.Lock()
+				delete(machines, candidate)
+				mu.Unlock()
+			}
+		}
 		for _, job := range jobs {
 			mu.Lock()
 			start := ctx.Err() == nil && g.wants(job.Labels) && !running[job.ID] && machines[job.ID] < githubAttempts && len(running) < g.MaxMachines
 			if start {
 				running[job.ID] = true
-				machines[job.ID]++
+
 			}
-			attempt := machines[job.ID]
+			attempt := machines[job.ID] + 1
 			mu.Unlock()
 			if !start {
 				continue
 			}
 			wg.Go(func() {
-				err := g.runJob(ctx, job, state)
+				err := g.runJob(ctx, job, state, func(name string) error {
+					if err := state.reserve(name, job.ID, attempt); err != nil {
+						return err
+					}
+					mu.Lock()
+					machines[job.ID] = attempt
+					mu.Unlock()
+					return nil
+				})
 				mu.Lock()
 				defer mu.Unlock()
 				delete(running, job.ID)
@@ -249,7 +287,7 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 
 var errDispatcherState = errors.New("persist dispatcher state")
 
-func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatcherState) error {
+func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatcherState, reserve func(string) error) error {
 	logger := common.Logger(ctx)
 	script := g.script
 	windows := isWindows(job.Labels)
@@ -309,7 +347,7 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 		Files:    map[string][]byte{"jitconfig": []byte(jit.Config)},
 		Script:   script,
 		Started: func(name string) error {
-			if err := state.track(name, true); err != nil {
+			if err := reserve(name); err != nil {
 				return fmt.Errorf("%w: %s: %w", errDispatcherState, name, err)
 			}
 			machine = name

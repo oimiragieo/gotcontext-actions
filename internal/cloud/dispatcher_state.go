@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,7 +79,9 @@ func (s *dispatcherState) tracked() ([]string, error) {
 	var names []string
 	err := s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket(s.scope).ForEach(func(k, _ []byte) error {
-			names = append(names, string(k))
+			if !strings.HasPrefix(string(k), "attempt:") {
+				names = append(names, string(k))
+			}
 			return nil
 		})
 	})
@@ -96,4 +99,50 @@ func (s *dispatcherState) track(name string, exists bool) error {
 		}
 		return b.Delete([]byte(name))
 	})
+}
+
+// reserve commits a possible billable create and its recovery name together.
+// A crash immediately before Create conservatively spends one attempt.
+func (s *dispatcherState) reserve(name string, id int64, attempt int) error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(s.scope)
+		if err := b.Put([]byte(name), []byte{1}); err != nil {
+			return err
+		}
+		return b.Put(attemptKey(id), []byte{byte(attempt)})
+	})
+}
+
+func attemptKey(id int64) []byte { return []byte(fmt.Sprintf("attempt:%d", id)) }
+
+func (s *dispatcherState) attempts() (map[int64]int, error) {
+	result := map[int64]int{}
+	if s.db == nil {
+		return result, nil
+	}
+	err := s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(s.scope).ForEach(func(k, v []byte) error {
+			key, ok := strings.CutPrefix(string(k), "attempt:")
+			if !ok {
+				return nil
+			}
+			id, err := strconv.ParseInt(key, 10, 64)
+			if err != nil || len(v) != 1 || v[0] == 0 || v[0] > githubAttempts {
+				return fmt.Errorf("invalid attempt record %q", k)
+			}
+			result[id] = int(v[0])
+			return nil
+		})
+	})
+	return result, err
+}
+
+func (s *dispatcherState) forget(id int64) error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(s.scope).Delete(attemptKey(id)) })
 }
