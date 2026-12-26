@@ -5,13 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	log "github.com/sirupsen/logrus"
 	assert "github.com/stretchr/testify/assert"
 )
-
-func init() {
-	log.SetLevel(log.DebugLevel)
-}
 
 var originalCommonSocketLocations = CommonSocketLocations
 

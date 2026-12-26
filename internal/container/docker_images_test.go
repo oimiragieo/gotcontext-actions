@@ -7,13 +7,8 @@ import (
 
 	"github.com/moby/moby/client"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
-	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 )
-
-func init() {
-	log.SetLevel(log.DebugLevel)
-}
 
 func TestImageExistsLocally(t *testing.T) {
 	if testing.Short() {

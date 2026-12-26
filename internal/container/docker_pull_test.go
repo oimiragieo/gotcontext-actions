@@ -8,13 +8,8 @@ import (
 
 	"github.com/docker/cli/cli/config"
 
-	log "github.com/sirupsen/logrus"
 	assert "github.com/stretchr/testify/assert"
 )
-
-func init() {
-	log.SetLevel(log.DebugLevel)
-}
 
 func TestCleanImage(t *testing.T) {
 	tables := []struct {
@@ -76,7 +71,7 @@ func (f *authFailure) Errorf(format string, args ...any) {
 func TestRegistryAuthFailureIsPrivate(t *testing.T) {
 	var failure authFailure
 	assertRegistryAuth(&failure, "expected-sentinel", "actual-sentinel")
-	if failure.Len() == 0 || strings.Contains(failure.String(), "sentinel") {
+	if failure.String() != "unexpected registry authentication" {
 		t.Fatal("registry auth mismatches must fail without disclosing either value")
 	}
 }
