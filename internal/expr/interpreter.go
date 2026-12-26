@@ -410,7 +410,7 @@ func (impl *interperterImpl) compareValues(leftValue reflect.Value, rightValue r
 
 	case reflect.Invalid:
 		if rightValue.Kind() == reflect.Invalid {
-			return true, nil
+			return impl.compareNumber(0, 0, kind)
 		}
 
 		// not possible situation - params are converted to the same type in code above
