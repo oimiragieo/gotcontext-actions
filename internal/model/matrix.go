@@ -102,7 +102,9 @@ func (j *Job) GetMatrixes() ([]map[string]interface{}, error) {
 				log.Debugf("Adding include '%v'", include)
 				matrixes = append(matrixes, include)
 			}
-			if len(matrixes) == 0 {
+			// Preserve the implicit singleton for absent or empty axes, but
+			// never recreate an unparameterized job after all cells were excluded.
+			if len(matrixes) == 0 && !hasBaseCombination(m) {
 				matrixes = append(matrixes, make(map[string]interface{}))
 			}
 		} else {
@@ -113,6 +115,15 @@ func (j *Job) GetMatrixes() ([]map[string]interface{}, error) {
 		log.Debugf("Empty Strategy, matrixes=%v", matrixes)
 	}
 	return matrixes, nil
+}
+
+func hasBaseCombination(axes map[string][]any) bool {
+	for _, values := range axes {
+		if len(values) == 0 {
+			return false
+		}
+	}
+	return len(axes) > 0
 }
 
 func includeMatches(a map[string]interface{}, b map[string]interface{}, m map[string][]interface{}) bool {
