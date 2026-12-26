@@ -160,9 +160,14 @@ func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run cloud
 		return err
 	}
 	if !input.noCacheServer && run.envs["ACTIONS_CACHE_URL"] == "" && input.cloud.github == "" {
-		// One store per repository, apart from the store of local runs: workflow
-		// code on the machine can replace what is in it.
-		store := filepath.Join(input.cacheServerPath, "cloud", fmt.Sprintf("%x", sha256.Sum256([]byte(run.envs["GITHUB_REPOSITORY"])))[:16])
+		// One store per project directory, apart from the store of local runs:
+		// workflow code on the machine can replace what is in it. The directory
+		// is the key because the project cannot choose it.
+		workdir, err := filepath.Abs(options.Workdir)
+		if err != nil {
+			return err
+		}
+		store := filepath.Join(input.cacheServerPath, "cloud", fmt.Sprintf("%x", sha256.Sum256([]byte(workdir)))[:16])
 		options.Cache = func(url string) (string, []string, func(), error) {
 			handler, err := artifactcache.StartHandler(store, url, "127.0.0.1", 0, common.Logger(ctx))
 			if err != nil {

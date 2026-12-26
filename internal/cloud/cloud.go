@@ -11,6 +11,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -80,9 +81,10 @@ type Options struct {
 	// Cache starts a cache server on this computer, which the machine reaches
 	// at url. It returns the server's address, the runner arguments that point
 	// to it, and how to stop it.
-	Cache  func(url string) (addr string, args []string, stop func(), err error)
-	Stdout io.Writer
-	Stderr io.Writer
+	Cache     func(url string) (addr string, args []string, stop func(), err error)
+	cacheLeft *atomic.Int64 // bytes the machines of this run may still send to the cache
+	Stdout    io.Writer
+	Stderr    io.Writer
 }
 
 // ErrMachineLost reports that the machine stopped answering during the run.
@@ -91,6 +93,8 @@ var ErrMachineLost = errors.New("lost the cloud machine, a spot machine may have
 // Run creates a machine, runs the workflow on it and deletes it. A run whose
 // machine was lost starts again on a new machine, up to o.Retries times.
 func Run(ctx context.Context, o Options) error {
+	o.cacheLeft = new(atomic.Int64)
+	o.cacheLeft.Store(maxCacheBytes)
 	for attempt := 0; ; attempt++ {
 		err := runOnce(ctx, o)
 		if !errors.Is(err, ErrMachineLost) || errors.Is(err, errStillBilling) || attempt >= o.Retries || ctx.Err() != nil {

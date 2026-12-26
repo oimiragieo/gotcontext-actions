@@ -262,8 +262,7 @@ func (r *remote) cache(ctx context.Context, o Options) ([]string, func()) {
 		common.Logger(ctx).Warnf("actions/cache content is lost with the machine, the cache server did not start: %v", err)
 		return o.Args, func() {}
 	}
-	left := new(atomic.Int64)
-	left.Store(maxCacheBytes)
+	left := o.cacheLeft
 	go func() {
 		for {
 			conn, err := l.Accept()

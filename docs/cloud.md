@@ -187,7 +187,7 @@ firewall rules, no service accounts.
 ## Caches
 
 What `actions/cache` saves is kept on this computer, so the next machine
-restores it. Each repository has its own store, under `cloud/` in
+restores it. Each project directory has its own store, under `cloud/` in
 `--cache-server-path` and apart from the store of local runs. The machine
 reaches it through the SSH connection of the run. No bucket, no credentials
 on the machine, no cost while nothing runs.
@@ -200,7 +200,7 @@ on the machine, no cost while nothing runs.
 - With `--cloud-github`, GitHub's own runner uses GitHub's cache service
   instead, as on a GitHub-hosted runner.
 - Workflow code on the machine can read and replace what is in the store of
-  its repository. One run can send at most 20 GB to it.
+  its project. One run can send at most 20 GB to it, retries included.
 
 ## Cost
 
