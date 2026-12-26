@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
@@ -103,7 +104,13 @@ func (ghc *GithubContext) SetRef(ctx context.Context, defaultBranch string, repo
 	case "pull_request_target":
 		ghc.Ref = fmt.Sprintf("refs/heads/%s", ghc.BaseRef)
 	case "pull_request", "pull_request_review", "pull_request_review_comment":
-		ghc.Ref = fmt.Sprintf("refs/pull/%.0f/merge", ghc.Event["number"])
+		number, ok := ghc.Event["number"].(float64)
+		if !ok {
+			number, _ = nestedMapLookup(ghc.Event, "pull_request", "number").(float64)
+		}
+		if number > 0 && number <= 1<<53-1 && math.Trunc(number) == number {
+			ghc.Ref = fmt.Sprintf("refs/pull/%.0f/merge", number)
+		}
 	case "deployment", "deployment_status":
 		ghc.Ref = asString(nestedMapLookup(ghc.Event, "deployment", "ref"))
 	case "release":

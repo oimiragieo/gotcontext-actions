@@ -46,6 +46,24 @@ func TestSetRef(t *testing.T) {
 			refName: "1234/merge",
 		},
 		{
+			eventName: "pull_request",
+			event:     map[string]interface{}{},
+			ref:       "refs/heads/master",
+			refName:   "master",
+		},
+		{
+			eventName: "pull_request_review",
+			event:     map[string]interface{}{"pull_request": map[string]interface{}{"number": 7.0}},
+			ref:       "refs/pull/7/merge",
+			refName:   "7/merge",
+		},
+		{
+			eventName: "pull_request_review_comment",
+			event:     map[string]interface{}{"number": 1.5},
+			ref:       "refs/heads/master",
+			refName:   "master",
+		},
+		{
 			eventName: "deployment",
 			event: map[string]interface{}{
 				"deployment": map[string]interface{}{
