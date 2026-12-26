@@ -855,25 +855,29 @@ func TestCacheRestoreOrder(t *testing.T) {
 		return c.ID
 	}
 	exact := save("go", "v1", stamp, true)
+	loser := save("go-linux", "v1", stamp, true)
 	var newest uint64
-	for range 10 {
+	for range 9 {
 		newest = save("go-linux", "v1", stamp, true)
 	}
 	prefix := save("go-arm", "v1", stamp, true)
 	save("go-linux", "v1", stamp-1, true)
 	save("go-linux", "v1", stamp+1, false)
 	save("go-arm", "v2", stamp+1, true)
+	save("py-wheel", "v1", stamp+1, true)
 
-	check := func(key string, want uint64) {
+	check := func(want uint64, keys ...string) {
 		t.Helper()
-		got, err := findCache(db, []string{key}, "v1")
+		got, err := findCache(db, keys, "v1")
 		require.NoError(t, err)
 		require.NotNil(t, got)
-		assert.Equal(t, want, got.ID, "restore %q", key)
+		assert.Equal(t, want, got.ID, "restore %q", keys)
 	}
-	check("go", exact)
-	check("go-linux", newest)
-	check("go-", prefix)
+	check(exact, "go")
+	check(newest, "go-li", "go-arm")
+	check(newest, "go-li", "py-")
+	check(newest, "go-linux")
+	check(prefix, "go-")
 	require.NoError(t, db.Close())
 
 	h.gcAt = time.Time{}
@@ -881,6 +885,7 @@ func TestCacheRestoreOrder(t *testing.T) {
 	db, err = h.openDB()
 	require.NoError(t, err)
 	defer db.Close()
-	check("go-linux", newest)
-	check("go-", prefix)
+	assert.ErrorIs(t, db.Get(loser, &Cache{}), bolthold.ErrNotFound)
+	check(newest, "go-linux")
+	check(prefix, "go-")
 }
