@@ -409,7 +409,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		}
 		run := workflowExecutor(cmd, args, input)
 		if input.watch && !input.validate && !input.list && !input.graph && input.cloud.provider == "" {
-			return watchAndRun(ctx, input.Workdir(), run)
+			return watchAndRun(ctx, input, run)
 		}
 		return run(ctx)
 	}

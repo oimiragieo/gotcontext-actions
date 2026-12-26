@@ -58,3 +58,52 @@ jobs:
 	require.Equal(t, "second", fields[2])
 	require.NotEqual(t, fields[1], fields[3], "watch reused a run ID")
 }
+
+func TestWatchSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".git", "build", "output"} {
+		require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0o700))
+	}
+	write := func(file, value string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(value), 0o600))
+	}
+	write(".gitignore", "build/\n*.tmp\n")
+	write("src.go", "a")
+	options := &Input{workdir: dir, actionCachePath: filepath.Join(dir, "output"), stepSummaryFile: filepath.Join(dir, "summary.md")}
+	before, err := snapshot(t.Context(), options)
+	require.NoError(t, err)
+	for _, ignored := range []string{".git/HEAD", "build/a", "scratch.tmp", "summary.md", "output/log"} {
+		write(ignored, "updated")
+	}
+	after, err := snapshot(t.Context(), options)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	write("src.go", "updated")
+	after, err = snapshot(t.Context(), options)
+	require.NoError(t, err)
+	require.NotEqual(t, before, after)
+	require.NoError(t, os.Rename(filepath.Join(dir, "src.go"), filepath.Join(dir, "new.go")))
+	after, err = snapshot(t.Context(), options)
+	require.NoError(t, err)
+	require.NotContains(t, after, "src.go")
+	require.Contains(t, after, "new.go")
+	write(".gitignore", "")
+	after, err = snapshot(t.Context(), options)
+	require.NoError(t, err)
+	require.Contains(t, after, "build/a")
+	require.Contains(t, after, "scratch.tmp")
+}
+
+func TestWatchCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n := 0
+	err := watchAndRun(ctx, &Input{workdir: t.TempDir()}, func(context.Context) error {
+		n++
+		cancel()
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+}

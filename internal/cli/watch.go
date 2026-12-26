@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"slices"
 	"time"
 
 	gitignore "github.com/sabhiram/go-gitignore"
@@ -21,7 +22,25 @@ type watchedFile struct {
 	mode  fs.FileMode
 }
 
-func snapshot(ctx context.Context, dir string) (map[string]watchedFile, error) {
+func snapshot(ctx context.Context, options *Input) (map[string]watchedFile, error) {
+	dir := options.Workdir()
+	// Runner-owned files may change on every run and otherwise trigger a loop.
+	outputs := []string{options.actionCachePath, options.stepSummaryFile}
+	if !options.noCacheServer {
+		outputs = append(outputs, options.cacheServerPath)
+	}
+	if !options.noArtifactServer {
+		outputs = append(outputs, options.artifactServerPath)
+	}
+	for i, path := range outputs {
+		if path != "" {
+			abs, err := filepath.Abs(path)
+			if err != nil {
+				return nil, err
+			}
+			outputs[i] = abs
+		}
+	}
 	ignore, err := gitignore.CompileIgnoreFile(filepath.Join(dir, ".gitignore"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("load .gitignore: %w", err)
@@ -36,6 +55,12 @@ func snapshot(ctx context.Context, dir string) (map[string]watchedFile, error) {
 		}
 		if err != nil || path == dir {
 			return err
+		}
+		if slices.Contains(outputs, path) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		name, err := filepath.Rel(dir, path)
 		if err != nil {
@@ -64,12 +89,12 @@ func snapshot(ctx context.Context, dir string) (map[string]watchedFile, error) {
 	return files, err
 }
 
-func watchAndRun(ctx context.Context, dir string, run common.Executor) error {
+func watchAndRun(ctx context.Context, options *Input, run common.Executor) error {
 	watchCtx, cancel := common.EarlyCancelContext(ctx)
 	defer cancel()
 	var previous map[string]watchedFile
 	for {
-		current, err := snapshot(watchCtx, dir)
+		current, err := snapshot(watchCtx, options)
 		if watchCtx.Err() != nil {
 			return nil
 		}
@@ -82,7 +107,7 @@ func watchAndRun(ctx context.Context, dir string, run common.Executor) error {
 			}
 			previous = current
 		}
-		log.Debugf("Watching %s for changes", dir)
+		log.Debugf("Watching %s for changes", options.Workdir())
 		select {
 		case <-watchCtx.Done():
 			return nil
