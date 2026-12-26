@@ -159,9 +159,11 @@ refused on `runpod` before a pod is created. So is a step that uses a
 `docker push`, `docker pull` or `docker login`. An action that uses Docker
 internally is only found during the run.
 
-On Runpod every `runs-on` label runs in the pod's own image, which defaults
-to `catthehacker/ubuntu:act-latest`. Change it with `--cloud-pod-image`; the
-image needs `bash`, `timeout` and `/usr/sbin/sshd`.
+On Runpod every `runs-on` label runs in the pod's own image. The default
+pins `catthehacker/ubuntu:act-latest` by digest. See `RunPodImage` in
+[runpod.go](../internal/cloud/runpod.go) for the exact reference. Override
+it with `--cloud-pod-image`. The image needs `bash`, `timeout` and
+`/usr/sbin/sshd`.
 
 ## Flags
 

@@ -37,6 +37,13 @@ the digest for operators. Run `TestDispatcherImage` and the queue tests,
 then verify one ephemeral job before rolling it out. The recorded digest
 identifies the initial container image. GitHub's runner can update itself
 after startup.
+
+For Runpod, inspect `catthehacker/ubuntu:act-latest` with the same command.
+Test the candidate digest with `--cloud-pod-image` on one CPU pod, verify
+artifact retrieval and confirm deletion in the provider inventory. Update
+`RunPodImage` in `internal/cloud/runpod.go` and run `TestRunPodImage`.
+The CLI also accepts explicit custom images.
+
 When updating MegaLinter, check the Go flavor action's `runs.image` at the
 new workflow commit and match `make lint-rest` to that image.
 

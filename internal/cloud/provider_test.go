@@ -142,6 +142,19 @@ func TestRunPodLifecycle(t *testing.T) {
 	assert.Equal(t, map[string]string{"other": "someone-elses-pod"}, pods)
 }
 
+func TestRunPodImage(t *testing.T) {
+	p := &RunPodProvider{}
+	body, err := p.createRequest(testMachine())
+	require.NoError(t, err)
+	assert.Regexp(t, "^catthehacker/ubuntu@sha256:[0-9a-f]{64}$", body["image"])
+	assert.Equal(t, RunPodImage, body["image"])
+
+	p.Image = "example/worker:custom"
+	body, err = p.createRequest(testMachine())
+	require.NoError(t, err)
+	assert.Equal(t, p.Image, body["image"])
+}
+
 func TestRunPodMachineTypes(t *testing.T) {
 	p := &RunPodProvider{}
 	m := testMachine()

@@ -22,8 +22,8 @@ import (
 const (
 	runpodAPI     = "https://api.runpod.io/v2"
 	runpodMachine = "cpu3g-4"
-	// RunPodImage has sshd, git, node and the usual build tools.
-	RunPodImage = "catthehacker/ubuntu:act-latest"
+	// RunPodImage pins the act-latest image tested with the Runpod CPU worker.
+	RunPodImage = "catthehacker/ubuntu@sha256:6a02a73c40afee2b08159858a4c57fc1977da4c6f53a2e9b807f7677f16616f1"
 	runpodRoot  = "/opt/gotcontext-actions"
 	// Every CPU flavor allows at least this much container disk per vCPU.
 	runpodDiskPerCPU = 10
