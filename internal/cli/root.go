@@ -461,7 +461,10 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 		}
 
 		log.Debugf("Loading secrets from %s", input.Secretfile())
-		secrets := newSecrets(input.secrets)
+		secrets, err := newSecrets(input.secrets)
+		if err != nil {
+			return err
+		}
 		if err := readProjectEnvs(input.Workdir(), input.Secretfile(), secrets, true); err != nil {
 			return err
 		}
@@ -480,7 +483,10 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			return err
 		}
 
-		vars := newSecrets(input.vars)
+		vars, err := newSecrets(input.vars)
+		if err != nil {
+			return err
+		}
 		if err := readProjectEnvs(input.Workdir(), input.Varfile(), vars, false); err != nil {
 			return err
 		}

@@ -9,7 +9,7 @@ import (
 	"golang.org/x/term"
 )
 
-func newSecrets(secretList []string) map[string]string {
+func newSecrets(secretList []string) (map[string]string, error) {
 	s := make(map[string]string)
 	for _, secretPair := range secretList {
 		secretPairParts := strings.SplitN(secretPair, "=", 2)
@@ -26,11 +26,10 @@ func newSecrets(secretList []string) map[string]string {
 			val, err := term.ReadPassword(int(os.Stdin.Fd()))
 			fmt.Println()
 			if err != nil {
-				log.Errorf("failed to read input: %v", err)
-				os.Exit(1)
+				return nil, fmt.Errorf("read input for %s: %w", secretPairParts[0], err)
 			}
 			s[secretPairParts[0]] = string(val)
 		}
 	}
-	return s
+	return s, nil
 }
