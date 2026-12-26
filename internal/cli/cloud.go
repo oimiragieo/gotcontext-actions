@@ -138,14 +138,7 @@ var cloudFlags = map[string]cloudFlag{
 	trustProjectActrcFlag:     cloudHandled,
 }
 
-type cloudRun struct {
-	plan                        *model.Plan
-	eventName                   string
-	eventData                   []byte
-	envs, inputs, secrets, vars map[string]string
-}
-
-func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run cloudRun) error {
+func runInCloud(ctx context.Context, cmd *cobra.Command, input *Input, run workflowRun) error {
 	// One Ctrl+C has to stop the run and start the teardown.
 	ctx, cancel := common.EarlyCancelContext(ctx)
 	defer cancel()
@@ -344,7 +337,7 @@ func cloudRunner(ctx context.Context, path, version string) (string, error) {
 
 // cloudOptions turns the local command line into one for the machine. Values
 // go into uploaded files, not arguments, so they do not show up in process lists.
-func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options, error) {
+func cloudOptions(cmd *cobra.Command, input *Input, run workflowRun) (cloud.Options, error) {
 	if cmd.Flags().Changed("cloud-max-machines") {
 		return cloud.Options{}, errors.New("--cloud-max-machines requires --cloud-github")
 	}

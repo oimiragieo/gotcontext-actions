@@ -25,11 +25,11 @@ func cloudCommand(t *testing.T, args ...string) (*cobra.Command, *Input) {
 
 func TestCloudModeFlags(t *testing.T) {
 	cmd, input := cloudCommand(t, "--cloud=gcp", "--cloud-max-machines=4")
-	_, err := cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	_, err := cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.ErrorContains(t, err, "--cloud-max-machines")
 
 	cmd, input = cloudCommand(t, "--cloud=gcp", "--cloud-retries=-1")
-	_, err = cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	_, err = cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.ErrorContains(t, err, "--cloud-retries")
 
 	// An invalid provider keeps a regression from contacting GitHub.
@@ -62,7 +62,7 @@ func TestCloudOptions(t *testing.T) {
 	require.NoError(t, os.WriteFile(event, []byte("{}"), 0o600))
 	cmd, input := cloudCommand(t, "-C", dir, "--cloud=gcp", "-j", "build", "--matrix=os:linux", "--matrix=go:1",
 		"-P", "ubuntu-latest=img", "-s", "TOKEN=s3cret", "-e", event, "--cloud-zone=z1", "--cloud-zone=z2")
-	options, err := cloudOptions(cmd, input, cloudRun{eventName: "push", secrets: map[string]string{"TOKEN": "s3cret"}, envs: map[string]string{"GITHUB_RUN_ID": "42"}})
+	options, err := cloudOptions(cmd, input, workflowRun{eventName: "push", secrets: map[string]string{"TOKEN": "s3cret"}, envs: map[string]string{"GITHUB_RUN_ID": "42"}})
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"--", "push"}, options.Args[len(options.Args)-2:])
@@ -80,28 +80,28 @@ func TestCloudOptions(t *testing.T) {
 
 func TestCloudRefusesUnsupportedFlags(t *testing.T) {
 	cmd, input := cloudCommand(t, "--cloud=gcp", "--watch")
-	_, err := cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	_, err := cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.ErrorContains(t, err, "--watch")
 
 	cmd, input = cloudCommand(t, "--cloud=gcp", "-W", "../elsewhere")
-	_, err = cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	_, err = cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.ErrorContains(t, err, "workflows inside")
 }
 
 func TestCloudKeepsTheDockerSocketChoice(t *testing.T) {
 	cmd, input := cloudCommand(t, "--cloud=gcp", "--container-daemon-socket=-")
-	options, err := cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	options, err := cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.NoError(t, err)
 	assert.Contains(t, options.Args, "--container-daemon-socket=-")
 
 	cmd, input = cloudCommand(t, "--cloud=gcp", "--container-daemon-socket=/var/run/docker.sock")
-	_, err = cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	_, err = cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.Error(t, err)
 }
 
 func TestCloudRunPodRunsOnThePod(t *testing.T) {
 	cmd, input := cloudCommand(t, "--cloud=runpod", "-P", "gpu=some/image")
-	options, err := cloudOptions(cmd, input, cloudRun{eventName: "push"})
+	options, err := cloudOptions(cmd, input, workflowRun{eventName: "push"})
 	require.NoError(t, err)
 	assert.Contains(t, options.Args, "--platform=gpu=-self-hosted")
 	assert.Contains(t, options.Args, "--platform=ubuntu-latest=-self-hosted")

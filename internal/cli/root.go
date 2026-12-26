@@ -12,9 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/adrg/xdg"
@@ -29,7 +27,6 @@ import (
 	"github.com/oimiragieo/gotcontext-actions/internal/artifacts"
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
 	"github.com/oimiragieo/gotcontext-actions/internal/container"
-	"github.com/oimiragieo/gotcontext-actions/internal/gh"
 	"github.com/oimiragieo/gotcontext-actions/internal/model"
 	"github.com/oimiragieo/gotcontext-actions/internal/oidc"
 	"github.com/oimiragieo/gotcontext-actions/internal/runner"
@@ -341,7 +338,6 @@ func parseMatrix(filters []string) (map[string]map[string]bool, error) {
 	return matrix, nil
 }
 
-//nolint:gocyclo
 func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if input.jsonLogger {
@@ -448,53 +444,14 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			l.Warnf(" \U000026A0 You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. \U000026A0 \n")
 		}
 
-		log.Debugf("Loading environment from %s", input.Envfile())
-		envs := parseEnvs(input.envs)
-		if err := readProjectEnvs(input.Workdir(), input.Envfile(), envs, false); err != nil {
+		run := workflowRun{plan: plan, eventName: eventName, eventData: eventData}
+		if err := run.loadInputs(ctx, input); err != nil {
 			return err
 		}
-
-		log.Debugf("Loading action inputs from %s", input.Inputfile())
-		inputs := parseEnvs(input.inputs)
-		if err := readProjectEnvs(input.Workdir(), input.Inputfile(), inputs, false); err != nil {
-			return err
-		}
-
-		log.Debugf("Loading secrets from %s", input.Secretfile())
-		secrets, err := newSecrets(input.secrets)
-		if err != nil {
-			return err
-		}
-		if err := readProjectEnvs(input.Workdir(), input.Secretfile(), secrets, true); err != nil {
-			return err
-		}
-
-		if _, hasGitHubToken := secrets["GITHUB_TOKEN"]; !hasGitHubToken {
-			ctx, cancel := common.EarlyCancelContext(ctx)
-			defer cancel()
-			secrets["GITHUB_TOKEN"], _ = gh.GetToken(ctx, "")
-		}
-
-		log.Debugf("Loading vars from %s", input.Varfile())
-		// Artifacts are stored per run id, so a shared default would mix artifacts from unrelated runs.
-		if envs["GITHUB_RUN_ID"] == "" {
-			envs["GITHUB_RUN_ID"] = strconv.FormatInt(time.Now().UnixMicro(), 10)
-		} else if _, err := common.ParseRunID(envs["GITHUB_RUN_ID"]); err != nil {
-			return err
-		}
-
-		vars, err := newSecrets(input.vars)
-		if err != nil {
-			return err
-		}
-		if err := readProjectEnvs(input.Workdir(), input.Varfile(), vars, false); err != nil {
-			return err
-		}
-
 		log.Debugf("Evaluated matrix inclusions: %v", matrixes)
 
 		if input.cloud.provider != "" && !input.dryrun {
-			err := runInCloud(ctx, cmd, input, cloudRun{plan: plan, eventName: eventName, eventData: eventData, envs: envs, inputs: inputs, secrets: secrets, vars: vars})
+			err := runInCloud(ctx, cmd, input, run)
 			return errors.Join(err, plannerErr)
 		}
 
@@ -558,11 +515,11 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			LogOutput:                          !input.noOutput,
 			JSONLogger:                         input.jsonLogger,
 			LogPrefixJobID:                     input.logPrefixJobID,
-			Env:                                envs,
-			Secrets:                            secrets,
-			Vars:                               vars,
-			Inputs:                             inputs,
-			Token:                              secrets["GITHUB_TOKEN"],
+			Env:                                run.envs,
+			Secrets:                            run.secrets,
+			Vars:                               run.vars,
+			Inputs:                             run.inputs,
+			Token:                              run.secrets["GITHUB_TOKEN"],
 			InsecureSecrets:                    input.insecureSecrets,
 			Platforms:                          input.newPlatforms(),
 			Privileged:                         input.privileged,
@@ -630,26 +587,26 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 		config.ArtifactServerPort = artifactPort
 
 		const cacheURLKey = "ACTIONS_CACHE_URL"
-		if !input.noCacheServer && envs[cacheURLKey] == "" {
+		if !input.noCacheServer && run.envs[cacheURLKey] == "" {
 			cacheHandler, err := artifactcache.StartHandler(input.cacheServerPath, input.cacheServerExternalURL, input.cacheServerAddr, input.cacheServerPort, common.Logger(ctx))
 			if err != nil {
 				return err
 			}
 			defer func() { runErr = errors.Join(runErr, cacheHandler.Close()) }()
-			envs[cacheURLKey] = cacheHandler.ExternalURL() + "/"
+			run.envs[cacheURLKey] = cacheHandler.ExternalURL() + "/"
 		}
 
 		if input.oidcMock {
 			oidcServer, err := oidc.Start(map[string]any{
-				"repository": envs["GITHUB_REPOSITORY"],
+				"repository": run.envs["GITHUB_REPOSITORY"],
 			})
 			if err != nil {
 				return err
 			}
 			defer func() { runErr = errors.Join(runErr, oidcServer.Close()) }()
-			envs["ACTIONS_ID_TOKEN_REQUEST_URL"] = oidcServer.RequestURL()
-			if envs["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == "" {
-				envs["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "act-oidc-mock-token"
+			run.envs["ACTIONS_ID_TOKEN_REQUEST_URL"] = oidcServer.RequestURL()
+			if run.envs["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == "" {
+				run.envs["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "act-oidc-mock-token"
 			}
 			common.Logger(ctx).Infof("OIDC mock listening at %s (not trusted by cloud providers)", oidcServer.URL)
 		}
