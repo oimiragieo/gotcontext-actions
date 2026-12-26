@@ -1,9 +1,6 @@
 package artifacts
 
 import (
-	"github.com/oimiragieo/gotcontext-actions/internal/common"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protojson"
 	"io/fs"
 	"net/http/httptest"
 	"os"
@@ -11,6 +8,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type failedRemoval struct{ WriteFS }

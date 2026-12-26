@@ -2,13 +2,14 @@ package artifactcache
 
 import (
 	"errors"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDiscontinuousChunks(t *testing.T) {

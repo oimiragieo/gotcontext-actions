@@ -1,12 +1,13 @@
 package artifacts
 
 import (
-	"github.com/oimiragieo/gotcontext-actions/internal/common"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protojson"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestBlockListOrderAndRetry(t *testing.T) {

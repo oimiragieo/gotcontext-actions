@@ -3,11 +3,12 @@ package artifactcache
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestCachePublishAfterRestart(t *testing.T) {
