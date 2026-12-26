@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-git/go-billy/v5/helper/polyfill"
@@ -195,25 +196,18 @@ func (e *HostEnvironment) Start(_ bool) common.Executor {
 }
 
 type ptyWriter struct {
-	Out       io.Writer
-	AutoStop  bool
+	out       io.Writer
 	dirtyLine bool
+	writeErr  error
 }
 
 func (w *ptyWriter) Write(buf []byte) (int, error) {
-	if w.AutoStop && len(buf) > 0 && buf[len(buf)-1] == 4 {
-		n, err := w.Out.Write(buf[:len(buf)-1])
-		if err != nil {
-			return n, err
-		}
-		if w.dirtyLine || len(buf) > 1 && buf[len(buf)-2] != '\n' {
-			_, _ = w.Out.Write([]byte("\n"))
-			return n, io.EOF
-		}
-		return n, io.EOF
+	n, err := w.out.Write(buf)
+	w.writeErr = err
+	if n > 0 {
+		w.dirtyLine = buf[n-1] != '\n'
 	}
-	w.dirtyLine = strings.LastIndex(string(buf), "\n") < len(buf)-1
-	return w.Out.Write(buf)
+	return n, err
 }
 
 type localEnv struct {
@@ -264,22 +258,67 @@ func setupPty(cmd *exec.Cmd, cmdline string) (*os.File, *os.File, error) {
 	return ppty, tty, nil
 }
 
-func writeKeepAlive(ppty io.Writer) {
-	c := 1
-	var err error
-	for c == 1 && err == nil {
-		c, err = ppty.Write([]byte{4})
-		<-time.After(time.Second)
+func writeKeepAlive(ppty io.Writer, stop <-chan struct{}) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		if n, err := ppty.Write([]byte{4}); err != nil || n != 1 {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-stop:
+			return
+		}
 	}
 }
 
-func copyPtyOutput(writer io.Writer, ppty io.Reader, finishLog context.CancelFunc) {
-	defer func() {
-		finishLog()
-	}()
-	if _, err := io.Copy(writer, ppty); err != nil {
-		return
+// Close the slave on every exit path. Drain until EOF, or a short deadline
+// if a descendant inherited the slave. Only this goroutine writes to out.
+func runPTY(cmd *exec.Cmd, master, slave *os.File, out io.Writer) error {
+	if out == nil {
+		out = io.Discard
 	}
+	if err := cmd.Start(); err != nil {
+		master.Close()
+		slave.Close()
+		return err
+	}
+	stop := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		writeKeepAlive(master, stop)
+	}()
+	result := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		close(stop)
+		slave.Close()
+		if deadlineErr := master.SetDeadline(time.Now().Add(time.Second)); deadlineErr != nil {
+			master.Close()
+		}
+		result <- err
+	}()
+	w := &ptyWriter{out: out}
+	_, copyErr := io.Copy(w, master)
+	// Linux PTY reads report EIO when the last slave descriptor closes.
+	if w.writeErr == nil && (errors.Is(copyErr, syscall.EIO) || errors.Is(copyErr, os.ErrDeadlineExceeded)) {
+		copyErr = nil
+	}
+	if copyErr != nil {
+		_ = cmd.Process.Kill()
+	}
+	err := <-result
+	master.Close()
+	<-stopped
+	if copyErr == nil && w.dirtyLine {
+		_, copyErr = io.WriteString(out, "\n")
+	}
+	if copyErr == nil {
+		return err
+	}
+	return errors.Join(err, copyErr)
 }
 
 func (e *HostEnvironment) UpdateFromImageEnv(_ *map[string]string) common.Executor {
@@ -321,50 +360,12 @@ func (e *HostEnvironment) exec(ctx context.Context, command []string, cmdline st
 	cmd.Stderr = e.StdOut
 	cmd.Dir = wd
 	cmd.SysProcAttr = getSysProcAttr(cmdline, false)
-	var ppty *os.File
-	var tty *os.File
-	defer func() {
-		if ppty != nil {
-			ppty.Close()
-		}
-		if tty != nil {
-			tty.Close()
-		}
-	}()
-	if true /* allocate Terminal */ {
-		var err error
-		ppty, tty, err = setupPty(cmd, cmdline)
-		if err != nil {
-			common.Logger(ctx).Debugf("Failed to setup Pty %v\n", err.Error())
-		}
-	}
-	writer := &ptyWriter{Out: e.StdOut}
-	logctx, finishLog := context.WithCancel(context.Background())
-	if ppty != nil {
-		go copyPtyOutput(writer, ppty, finishLog)
-	} else {
-		finishLog()
-	}
-	if ppty != nil {
-		go writeKeepAlive(ppty)
-	}
-	err = cmd.Run()
+	master, slave, err := setupPty(cmd, cmdline)
 	if err != nil {
-		return err
+		common.Logger(ctx).Debugf("Failed to setup Pty %v", err)
+		return cmd.Run()
 	}
-	if tty != nil {
-		writer.AutoStop = true
-		if _, err := tty.Write([]byte("\x04")); err != nil {
-			common.Logger(ctx).Debug("Failed to write EOT")
-		}
-	}
-	<-logctx.Done()
-
-	if ppty != nil {
-		ppty.Close()
-		ppty = nil
-	}
-	return err
+	return runPTY(cmd, master, slave, e.StdOut)
 }
 
 func (e *HostEnvironment) Exec(command []string /*cmdline string, */, env map[string]string, user, workdir string) common.Executor {
