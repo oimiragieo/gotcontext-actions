@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,8 +39,10 @@ type Handler struct {
 	server   *http.Server
 	logger   logrus.FieldLogger
 
-	gcing atomic.Bool
-	gcAt  time.Time
+	// Serialize writes and publication per reservation without holding the DB over network reads.
+	writes [64]sync.Mutex
+	gcing  atomic.Bool
+	gcAt   time.Time
 
 	outboundIP        string
 	customExternalURL string
@@ -254,6 +257,9 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, params httprout
 		return
 	}
 
+	lock := &h.writes[id%uint64(len(h.writes))]
+	lock.Lock()
+	defer lock.Unlock()
 	cache := &Cache{}
 	db, err := h.openDB()
 	if err != nil {
@@ -298,12 +304,15 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, params httprout
 
 // POST /_apis/artifactcache/caches/:id
 func (h *Handler) commit(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
-	id, err := strconv.ParseInt(params.ByName("id"), 10, 64)
+	id, err := strconv.ParseUint(params.ByName("id"), 10, 64)
 	if err != nil {
 		h.responseJSON(w, r, 400, err)
 		return
 	}
 
+	lock := &h.writes[id%uint64(len(h.writes))]
+	lock.Lock()
+	defer lock.Unlock()
 	cache := &Cache{}
 	db, err := h.openDB()
 	if err != nil {
@@ -327,7 +336,23 @@ func (h *Handler) commit(w http.ResponseWriter, r *http.Request, params httprout
 
 	db.Close()
 
+	var body struct{ Size *int64 }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		h.responseJSON(w, r, 400, err)
+		return
+	}
+	if body.Size != nil {
+		if *body.Size < 0 || (cache.Size >= 0 && *body.Size != cache.Size) {
+			h.responseJSON(w, r, 400, errRange)
+			return
+		}
+		cache.Size = *body.Size
+	}
 	size, err := h.storage.Commit(cache.ID, cache.Size)
+	if body.Size != nil && errors.Is(err, errRange) {
+		h.responseJSON(w, r, 400, err)
+		return
+	}
 	if err != nil {
 		h.responseJSON(w, r, 500, err)
 		return
@@ -361,7 +386,15 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request, params httprouter.
 		h.responseJSON(w, r, 400, err)
 		return
 	}
-	h.useCache(id)
+	complete, err := h.useCache(id)
+	if errors.Is(err, bolthold.ErrNotFound) || (err == nil && !complete) {
+		h.responseJSON(w, r, 404)
+		return
+	}
+	if err != nil {
+		h.responseJSON(w, r, 500, err)
+		return
+	}
 	h.storage.Serve(w, r, id)
 }
 
@@ -427,18 +460,19 @@ func insertCache(db *bolthold.Store, cache *Cache) error {
 	return nil
 }
 
-func (h *Handler) useCache(id uint64) {
+func (h *Handler) useCache(id uint64) (bool, error) {
 	db, err := h.openDB()
 	if err != nil {
-		return
+		return false, err
 	}
 	defer db.Close()
 	cache := &Cache{}
 	if err := db.Get(id, cache); err != nil {
-		return
+		return false, err
 	}
 	cache.UsedAt = time.Now().Unix()
 	_ = db.Update(cache.ID, cache)
+	return cache.Complete, nil
 }
 
 const (
