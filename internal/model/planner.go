@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -274,30 +274,10 @@ func (wp *workflowPlanner) PlanAll() (*Plan, error) {
 func (wp *workflowPlanner) GetEvents() []string {
 	events := make([]string, 0)
 	for _, w := range wp.workflows {
-		found := false
-		for _, e := range events {
-			for _, we := range w.On() {
-				if e == we {
-					found = true
-					break
-				}
-			}
-			if found {
-				break
-			}
-		}
-
-		if !found {
-			events = append(events, w.On()...)
-		}
+		events = append(events, w.On()...)
 	}
-
-	// sort the list based on depth of dependencies
-	sort.Slice(events, func(i, j int) bool {
-		return events[i] < events[j]
-	})
-
-	return events
+	slices.Sort(events)
+	return slices.Compact(events)
 }
 
 // MaxRunNameLen determines the max name length of all jobs

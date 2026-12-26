@@ -2,6 +2,7 @@ package model
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	log "github.com/sirupsen/logrus"
@@ -38,6 +39,18 @@ func TestPlanner(t *testing.T) {
 			assert.EqualError(t, err, table.errorMessage)
 		}
 	}
+}
+
+func TestGetEventsUnion(t *testing.T) {
+	var planner workflowPlanner
+	for _, triggers := range []string{"pull_request", "[pull_request, push]", "{pull_request: {}, release: {}}"} {
+		w, err := ReadWorkflow(strings.NewReader("on: "+triggers+"\njobs: {}"), false)
+		if !assert.NoError(t, err) {
+			return
+		}
+		planner.workflows = append(planner.workflows, w)
+	}
+	assert.Equal(t, []string{"pull_request", "push", "release"}, planner.GetEvents())
 }
 
 func TestWorkflow(t *testing.T) {
