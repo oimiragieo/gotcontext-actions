@@ -298,7 +298,14 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, params httprout
 		h.responseJSON(w, r, 500, err)
 		return
 	}
-	h.useCache(id)
+	if _, err := h.useCache(id); err != nil {
+		if errors.Is(err, bolthold.ErrNotFound) {
+			h.responseJSON(w, r, 400, fmt.Errorf("cache %d: not reserved", id))
+			return
+		}
+		h.responseJSON(w, r, 500, err)
+		return
+	}
 	h.responseJSON(w, r, 200)
 }
 
@@ -469,8 +476,7 @@ func (h *Handler) useCache(id uint64) (bool, error) {
 		return false, err
 	}
 	cache.UsedAt = time.Now().Unix()
-	_ = db.Update(cache.ID, cache)
-	return cache.Complete, nil
+	return cache.Complete, db.Update(cache.ID, cache)
 }
 
 const (
