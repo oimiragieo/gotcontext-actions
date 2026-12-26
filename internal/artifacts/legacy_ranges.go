@@ -2,7 +2,7 @@ package artifacts
 
 import (
 	"crypto/sha256"
-
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -81,7 +81,24 @@ func writeLegacy(disk diskStorage, path, header string, body io.Reader) error {
 				_, err = io.Copy(f, old)
 				return err
 			}
-			return write(f)
+			if err := write(f); err != nil {
+				return err
+			}
+			old, err := root.Open(dest)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			defer old.Close()
+			same, err := matchesUpload(old, f, true)
+			if err != nil || !same {
+				return err
+			}
+			// The prefix is a replay. Retain the suffix uploaded since that request.
+			_, err = io.Copy(f, old)
+			return err
 		})
 	}
 	if err := root.MkdirAll(dir, 0o755); err != nil {
