@@ -62,7 +62,7 @@ Two mistakes found by live runs after `43d70b6`, both fixed in the next commit: 
 
 The systemd unit from `docs/cloud.md` was run in WSL (as `gotcontext-actions-test`, with `--cloud runpod`) at `3c94baa`: it started, served a queued job, and `systemctl stop` during the job deleted the pod in 4 seconds with result `success`. During that test the WSL instance was shut down once without warning, most likely by WSL's idle timeout. The service came back on its own, but the pod of its first life stayed until I deleted it by hand; only the provider limit would have removed it.
 
-Release rehearsal at `214ee28`, nothing published: a GoReleaser snapshot in a container built the archives for all platforms, and the real `install.sh` (with only the download host and the tag lookup pointed at a local server) installed `gotcontext-actions_Linux_x86_64.tar.gz`, verified its checksum and ran the binary. Do not use `git push --tags`; see backlog C1.
+`v0.1.0` published 2026-12-25 from `c72f3e0` (release run 51877511898, 12 archives, provenance attested). The released Windows binary, checksum and attestation verified, ran a workflow with `--cloud gcp` and no `--cloud-runner`: the VM installed the release, the job passed, the VM was deleted after 39 s.
 
 When testing live from Git Bash, stop the dispatcher with `taskkill //F //PID "$(cat /proc/$!/winpid)"`. `kill` does not reach the Windows process, and a leftover dispatcher serves the next test's jobs.
 
@@ -70,7 +70,6 @@ Not run live: a job cancelled while its machine boots (unit tested), more queued
 
 ## Not verified
 
-- **Install from a release.** On Windows and macOS the cloud machine installs the release that matches the client's version. No release exists, so that path has never run. All live runs used `--cloud-runner` with a cross-compiled binary from a Windows client.
 - **A Linux client uploading itself.** Covered by unit tests through the same code path as `--cloud-runner`, not run live.
 - **A real spot reclaim.** Simulated only, by dropping the connection in a unit test.
 - **GPU pods on Runpod.** The request body is unit tested; no GPU pod was created.
@@ -78,7 +77,7 @@ Not run live: a job cancelled while its machine boots (unit tested), more queued
 
 ## Known limits
 
-See backlog C1–C7. The ones a user meets first: no release to install from (C1), no retry after a spot reclaim (C3), every cloud run starts with cold caches (C5).
+See backlog. The one a user meets first: every cloud run starts with cold caches (C5).
 
 ## Cloud accounts used
 
@@ -97,7 +96,7 @@ See backlog C1–C7. The ones a user meets first: no release to install from (C1
 ## Next steps (ordered)
 
 1. Read remote CI on the pull request for this branch (backlog C2).
-2. Owner: cut a release so `--cloud` works without `--cloud-runner` off Linux (C1), then run one cloud job from Windows without the flag.
+2. Caches that outlive the machine (C5), chosen by the owner on 2026-12-25 as the next feature.
 3. Close Dependabot #21/#22 as stale once the branch lands; take #19/#20 one at a time.
 4. C3 spot retry and C5 persistent caches are the next product steps.
 

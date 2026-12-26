@@ -6,7 +6,6 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 
 | ID | Item | State | Note |
 | --- | --- | --- | --- |
-| C1 | Publish a release from this repository | **OPEN — owner action** | No release exists. Until one does, `--cloud` on Windows/macOS needs `--cloud-runner`. On 2026-12-25 at `214ee28` a GoReleaser snapshot built all archives and `install.sh` installed from them over a local web server (checksum verified, binary ran), so the remaining unknown is only the real GitHub download. Push one tag by name (`git push origin v0.1.0`): the local clone holds 99 upstream `v0.2.x` tags, the remote holds none, and `git push --tags` would start `release.yml` for every one of them. |
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
 | C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
 | C6 | One machine per job for `--cloud` runs started from the command line | **NOT STARTED** | `--cloud-github` already uses one machine per job. |
@@ -26,6 +25,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | C7 | Artifacts over 20 GB per run are refused, and a refused archive closes the connection | Unit test. |
 | C8a | The dispatcher deletes machines a hard kill left behind when it starts again | Live on gcp 2026-12-25: VM survived `taskkill /F`, restart deleted it. Unit test on the fake machine. |
 | B6 | Dependabot queue emptied | #24 (Go modules) merged as `60d2665`; #25 (Actions versions) merged through #26 as `b40fadf` with the secret-scanner allowlist for one test fixture; #20 closed as superseded. |
+| C1 | Release published, install from it verified | `v0.1.0` published 2026-12-25 from `c72f3e0` (release run 51877511898, 12 archives, provenance attested). The released Windows binary, checksum and attestation verified, ran a workflow with `--cloud gcp` and no `--cloud-runner`: the VM installed the release, the job passed, the VM was deleted after 39 s. Tag one version by name; never `git push --tags`, the clone holds old upstream tags. |
 | C0 | `--cloud gcp` and `--cloud runpod`: create, run, fetch artifacts, delete | Live runs on both providers, see `docs/cloud.md` and HANDOFF.md. |
 | B1/B2 | Go 1.26.12, `x/net` v0.65.0, `x/crypto` v0.62.0, otel v1.48.0 | `govulncheck ./...` → `No vulnerabilities found.` on go1.26.12. |
 | B3 | Lint debt | `golangci-lint` v2.11.4 on a clean Linux clone of `54db597`: `0 issues.` |

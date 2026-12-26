@@ -28,8 +28,7 @@ Receipts for the current branch are in [HANDOFF.md](HANDOFF.md); open work is in
 | Worked | Client killed mid-run on both providers with a 3 minute limit: each provider removed its machine without the client. |
 | Worked | Upstream nektos/act `9ae6f10` merged. Go 1.26.12. `govulncheck ./...`: `No vulnerabilities found.` |
 | Worked | `golangci-lint` v2.11.4 on a clean Linux clone: `0 issues`. |
-| Do not treat as proven | Remote CI. The branch is not pushed, so no GitHub-hosted run has seen it. |
-| Do not treat as proven | Installing the runner from a release on the cloud machine. No release exists yet, so only `--cloud-runner` and the linux/amd64 self-upload path are exercised. |
+| Worked | `v0.1.0` published 2026-12-25. The released Windows binary ran `--cloud gcp` with no `--cloud-runner`; the VM installed the release and was deleted after the job. |
 | Do not "fix" as product bugs | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` can fail on Windows path slash style. `TestGitCloneExecutor` needs the network and can time out. |
 
 Binaries: `cmd/gotcontext-actions` and `cmd/act` call `internal/cli`.
