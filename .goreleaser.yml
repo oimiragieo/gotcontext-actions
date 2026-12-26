@@ -41,6 +41,8 @@ archives:
       - goos: windows
         formats: [zip]
 changelog:
+  # The first release has no previous tag, and would list the whole history.
+  disable: '{{ eq .PreviousTag "" }}'
   groups:
     - title: 'New Features'
       regexp: "^.*feat[(\\w)]*:+.*$"
