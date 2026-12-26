@@ -400,10 +400,8 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request, params httprouter.
 
 // POST /_apis/artifactcache/clean
 func (h *Handler) clean(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
-	// TODO: don't support force deleting cache entries
-	// see: https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#force-deleting-cache-entries
-
-	h.responseJSON(w, r, 200)
+	// Automatic expiry is independent of force deletion.
+	h.responseJSON(w, r, http.StatusNotImplemented, errors.New("manual cache cleanup is unsupported"))
 }
 
 func (h *Handler) middleware(handler httprouter.Handle) httprouter.Handle {

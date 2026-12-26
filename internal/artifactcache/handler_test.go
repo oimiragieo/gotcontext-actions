@@ -67,7 +67,8 @@ func TestHandler(t *testing.T) {
 	t.Run("clean", func(t *testing.T) {
 		resp, err := http.Post(fmt.Sprintf("%s/clean", base), "", nil)
 		require.NoError(t, err)
-		assert.Equal(t, 200, resp.StatusCode)
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusNotImplemented, resp.StatusCode)
 	})
 
 	t.Run("reserve with bad request", func(t *testing.T) {
