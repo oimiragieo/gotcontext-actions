@@ -399,11 +399,13 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 			return errors.Join(err, fmt.Errorf("%w: %s: %w", errDispatcherState, machine, failure))
 		}
 	}
-	if !errors.Is(err, errDispatcherState) && ctx.Err() == nil && runCtx.Err() != nil && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		// Stopped by stopWhenIdle. Only a failed teardown is still an error.
-		if errors.Is(err, errStillBilling) {
-			return err
-		}
+	return jobRunError(ctx, runCtx, err)
+}
+
+func jobRunError(ctx, runCtx context.Context, err error) error {
+	// A late idle notification must not hide an already failed job.
+	if ctx.Err() == nil && runCtx.Err() == context.Canceled && errors.Is(err, context.Canceled) &&
+		!errors.Is(err, errStillBilling) && !errors.Is(err, errDispatcherState) {
 		return nil
 	}
 	return err

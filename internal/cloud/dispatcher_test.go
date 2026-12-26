@@ -33,6 +33,20 @@ func (p *interruptedProvider) Delete(_ context.Context, _ string) error {
 	return p.deleteErr
 }
 
+func TestIdleJobResult(t *testing.T) {
+	parent, shutdown := context.WithCancel(t.Context())
+	defer shutdown()
+	run, idle := context.WithCancel(parent)
+	idle()
+	require.NoError(t, jobRunError(parent, run, context.Canceled))
+	for _, failure := range []error{errors.New("creation failed"), errors.New("exit status 1"), errStillBilling, errDispatcherState} {
+		require.ErrorIs(t, jobRunError(parent, run, failure), failure)
+	}
+	require.ErrorIs(t, jobRunError(parent, run, errors.Join(context.Canceled, errStillBilling)), errStillBilling)
+	shutdown()
+	require.ErrorIs(t, jobRunError(parent, run, context.Canceled), context.Canceled)
+}
+
 func TestServeReportsFailedTeardownOnCancel(t *testing.T) {
 	old := teardownRetryDelay
 	teardownRetryDelay = time.Millisecond
