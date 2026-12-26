@@ -109,7 +109,7 @@ func newJobExecutor(info jobInfo, sf stepFactory, rc *RunContext) common.Executo
 		var err error
 		if rc.Config.AutoRemove || jobError == nil {
 			// always allow 1 min for stopping and removing the runner, even if we were cancelled
-			ctx, cancel := context.WithTimeout(common.WithLogger(context.Background(), common.Logger(ctx)), time.Minute)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
 
 			logger := common.Logger(ctx)
@@ -131,29 +131,51 @@ func newJobExecutor(info jobInfo, sf stepFactory, rc *RunContext) common.Executo
 	pipeline = append(pipeline, preSteps...)
 	pipeline = append(pipeline, steps...)
 
-	jobPipeline := common.NewPipelineExecutor(
-		common.NewFieldExecutor("step", "Set up job", common.NewFieldExecutor("stepid", []string{"--setup-job"},
-			common.NewPipelineExecutor(common.NewInfoExecutor("\u2B50 Run Set up job"), info.startContainer(), rc.InitializeNodeTool()).
-				Then(common.NewFieldExecutor("stepResult", model.StepStatusSuccess, common.NewInfoExecutor("  \u2705  Success - Set up job"))).
-				ThenError(setJobError).OnError(common.NewFieldExecutor("stepResult", model.StepStatusFailure, common.NewInfoExecutor("  \u274C  Failure - Set up job"))))),
-		common.NewPipelineExecutor(pipeline...).
-			Finally(func(ctx context.Context) error { //nolint:contextcheck
-				var cancel context.CancelFunc
-				if ctx.Err() == context.Canceled {
-					// in case of an aborted run, we still should execute the
-					// post steps to allow cleanup.
-					ctx, cancel = context.WithTimeout(common.WithLogger(context.Background(), common.Logger(ctx)), 5*time.Minute)
-					defer cancel()
-				}
-				return postExecutor(ctx)
-			}).
-			Finally(common.NewFieldExecutor("step", "Complete job", common.NewFieldExecutor("stepid", []string{"--complete-job"},
-				common.NewInfoExecutor("\u2B50 Run Complete job").
-					Finally(stopContainerExecutor).
-					Finally(
-						info.interpolateOutputs().Finally(info.closeContainer()).Then(common.NewFieldExecutor("stepResult", model.StepStatusSuccess, common.NewInfoExecutor("  \u2705  Success - Complete job"))).
-							OnError(common.NewFieldExecutor("stepResult", model.StepStatusFailure, common.NewInfoExecutor("  \u274C  Failure - Complete job"))),
-					))))).Finally(setJobResultExecutor)
+	setup := common.NewFieldExecutor("step", "Set up job", common.NewFieldExecutor("stepid", []string{"--setup-job"},
+		common.NewPipelineExecutor(common.NewInfoExecutor("\u2B50 Run Set up job"), info.startContainer(), rc.InitializeNodeTool()).
+			Then(common.NewFieldExecutor("stepResult", model.StepStatusSuccess, common.NewInfoExecutor("  \u2705  Success - Set up job"))).
+			ThenError(setJobError).OnError(common.NewFieldExecutor("stepResult", model.StepStatusFailure, common.NewInfoExecutor("  \u274C  Failure - Set up job")))))
+	stepsAndPost := common.NewPipelineExecutor(pipeline...).
+		Finally(func(ctx context.Context) error { //nolint:contextcheck
+			var cancel context.CancelFunc
+			if ctx.Err() != nil {
+				// in case of an aborted run, we still should execute the
+				// post steps to allow cleanup.
+				ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+				defer cancel()
+			}
+			return postExecutor(ctx)
+		})
+	complete := common.NewFieldExecutor("step", "Complete job", common.NewFieldExecutor("stepid", []string{"--complete-job"},
+		common.NewInfoExecutor("\u2B50 Run Complete job").
+			Finally(stopContainerExecutor).
+			Finally(
+				info.interpolateOutputs().Finally(info.closeContainer()).Then(common.NewFieldExecutor("stepResult", model.StepStatusSuccess, common.NewInfoExecutor("  \u2705  Success - Complete job"))).
+					OnError(common.NewFieldExecutor("stepResult", model.StepStatusFailure, common.NewInfoExecutor("  \u274C  Failure - Complete job"))),
+			)))
+	var jobPipeline common.Executor = func(ctx context.Context) error {
+		err := setup(ctx)
+		finish := complete
+		if err == nil {
+			err = stepsAndPost(ctx)
+		} else {
+			finish = stopContainerExecutor.Finally(info.closeContainer())
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		if err != nil && common.JobError(ctx) == nil {
+			common.SetJobError(ctx, err)
+		}
+		cleanupErr := finish(cleanupCtx)
+		if cleanupErr != nil {
+			common.SetJobError(ctx, cleanupErr)
+		}
+		if err != nil {
+			return err
+		}
+		return cleanupErr
+	}
+	jobPipeline = jobPipeline.Finally(setJobResultExecutor)
 
 	return func(ctx context.Context) error {
 		ctx, cancel := evaluateJobTimeout(ctx, rc)
