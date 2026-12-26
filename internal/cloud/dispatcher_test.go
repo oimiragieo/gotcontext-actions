@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/oimiragieo/gotcontext-actions/internal/common"
-	"github.com/sirupsen/logrus"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/common"
 )
 
 type interruptedProvider struct {
@@ -54,7 +55,8 @@ func TestServeReportsFailedTeardownOnCancel(t *testing.T) {
 	old := teardownRetryDelay
 	teardownRetryDelay = time.Millisecond
 	t.Cleanup(func() { teardownRetryDelay = old })
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// The provider cancels on Create. A timer could fire before the queue is read.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	p := &interruptedProvider{cancel: cancel, deleteErr: errors.New("provider unavailable")}
 	mux := http.NewServeMux()
@@ -77,6 +79,7 @@ func TestServeReportsFailedTeardownOnCancel(t *testing.T) {
 	logger.SetLevel(logrus.DebugLevel)
 	logger.SetFormatter(&logrus.JSONFormatter{})
 	err := g.Serve(common.WithLogger(ctx, logger))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.NotEmpty(t, p.name)
 	require.ErrorIs(t, err, errStillBilling)
 	require.ErrorContains(t, err, p.name)

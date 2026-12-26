@@ -200,6 +200,8 @@ func runOnFake(ctx context.Context, t *testing.T, p *fakeProvider, runner string
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake machine needs a POSIX shell")
 	}
+	oldDial, oldTeardown := dialRetryDelay, teardownRetryDelay
+	defer func() { dialRetryDelay, teardownRetryDelay = oldDial, oldTeardown }()
 	dialRetryDelay, teardownRetryDelay = 10*time.Millisecond, 10*time.Millisecond
 	p.t = t
 	p.root = filepath.Join(t.TempDir(), "machine's root")

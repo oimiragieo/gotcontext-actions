@@ -44,6 +44,8 @@ func (f fakeGitHub) serve(t *testing.T) (p *fakeProvider, registrations int) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake machine needs a POSIX shell")
 	}
+	oldDial, oldTeardown, oldPoll := dialRetryDelay, teardownRetryDelay, githubPollDelay
+	defer func() { dialRetryDelay, teardownRetryDelay, githubPollDelay = oldDial, oldTeardown, oldPoll }()
 	dialRetryDelay, teardownRetryDelay, githubPollDelay = 10*time.Millisecond, 10*time.Millisecond, 20*time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())

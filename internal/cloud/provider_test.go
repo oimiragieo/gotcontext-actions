@@ -87,6 +87,8 @@ func TestGCPCreateStopsOnOtherErrors(t *testing.T) {
 }
 
 func TestRunPodLifecycle(t *testing.T) {
+	oldPoll := runpodPollDelay
+	defer func() { runpodPollDelay = oldPoll }()
 	runpodPollDelay = time.Millisecond
 	pods := map[string]string{"other": "someone-elses-pod"}
 	polls, failures := 0, 1
