@@ -54,7 +54,47 @@ func TestServeReportsFailedTeardownOnCancel(t *testing.T) {
 	require.NotEmpty(t, p.name)
 	require.ErrorIs(t, err, errStillBilling)
 	require.ErrorContains(t, err, p.name)
-	data, readErr := os.ReadFile(g.StateFile)
-	require.NoError(t, readErr)
-	require.Contains(t, string(data), p.name)
+	state, err := g.openState()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, state.close()) }()
+	names, err := state.tracked()
+	require.NoError(t, err)
+	require.Contains(t, names, p.name)
+}
+
+func TestServeRequiresWritableRecoveryState(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancel()
+	g := GitHubRunner{Repo: "o/r", Kind: GCP, StateFile: t.TempDir(), MaxMachines: 1, url: "http://127.0.0.1:1"}
+	require.ErrorContains(t, g.Serve(ctx), "dispatcher state")
+}
+
+func TestDispatcherStateScopeAndLock(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "legacy")
+	require.NoError(t, os.WriteFile(name, []byte("gca-old\n"), 0600))
+	g := GitHubRunner{StateFile: name, Repo: "o/r", Kind: GCP, StateScope: "one"}
+	s, err := g.openState()
+	require.NoError(t, err)
+	other, err := g.openState()
+	if other != nil {
+		_ = other.close()
+	}
+	require.Error(t, err)
+	require.NoError(t, s.track("gca-new", true))
+	require.NoError(t, s.close())
+	g.StateScope = "two"
+	s, err = g.openState()
+	require.NoError(t, err)
+	names, err := s.tracked()
+	require.NoError(t, err)
+	require.Empty(t, names)
+	require.NoError(t, s.close())
+	g.StateScope = "one"
+	s, err = g.openState()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.close()) }()
+	names, err = s.tracked()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"gca-old", "gca-new"}, names)
 }

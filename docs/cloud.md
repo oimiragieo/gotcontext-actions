@@ -84,7 +84,12 @@ default project. Use one unit per repository and per cloud.
 
 - If the service is killed without time to clean up, for example by a power
   loss, it deletes the machines it left behind when it starts again. It
-  keeps their names in a file under the cache directory for that. If it
+  keeps a local database under the cache directory for that. One dispatcher
+  at a time can open the database for each repository and provider. On upgrade,
+  restart first under the original account to import its legacy machine list.
+  Keep separate cache homes for separate accounts, especially if using an
+  implicit cloud project. If recovery or a database write fails, fix the
+  reported problem and restart before resuming new jobs. If it
   never starts again, the provider removes each machine after
   `--cloud-max-duration`.
 - Stopping the service while a job runs deletes the job's machine. GitHub

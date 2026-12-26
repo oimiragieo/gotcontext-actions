@@ -71,18 +71,18 @@ type Provider interface {
 // Options describes one run.
 type Options struct {
 	Provider    Provider
-	Machine     Machine           // Name and keys are filled in by Run
-	Workdir     string            // uploaded to repo/
-	NoGitIgnore bool              // also upload ignored files
-	Files       map[string][]byte // uploaded next to repo/, readable by root only
-	RunnerPath  string            // linux/amd64 runner to upload, empty to install Version
-	Version     string            // release to install when RunnerPath is empty
-	Args        []string          // runner arguments; the working directory is the parent of repo/
-	Script      string            // shell script to run instead; then only Files are uploaded
-	ArtifactDir string            // where to put the run's artifacts from the machine, empty to skip
-	RunID       string            // GITHUB_RUN_ID, the directory the artifact server stores this run in
-	Retries     int               // new machines to try after one was lost; the workflow starts from the beginning
-	Started     func(name string) // called with the machine's name before it is created
+	Machine     Machine                 // Name and keys are filled in by Run
+	Workdir     string                  // uploaded to repo/
+	NoGitIgnore bool                    // also upload ignored files
+	Files       map[string][]byte       // uploaded next to repo/, readable by root only
+	RunnerPath  string                  // linux/amd64 runner to upload, empty to install Version
+	Version     string                  // release to install when RunnerPath is empty
+	Args        []string                // runner arguments; the working directory is the parent of repo/
+	Script      string                  // shell script to run instead; then only Files are uploaded
+	ArtifactDir string                  // where to put the run's artifacts from the machine, empty to skip
+	RunID       string                  // GITHUB_RUN_ID, the directory the artifact server stores this run in
+	Retries     int                     // new machines to try after one was lost; the workflow starts from the beginning
+	Started     func(name string) error // called with the machine's name before it is created
 	// Cache starts a cache server on this computer, which the machine reaches
 	// at url. It returns the server's address, the runner arguments that point
 	// to it, and how to stop it.
@@ -139,7 +139,9 @@ func runOnce(ctx context.Context, o Options) (err error) {
 	m.LoginKey = string(ssh.MarshalAuthorizedKey(loginKey.PublicKey()))
 
 	if o.Started != nil {
-		o.Started(m.Name)
+		if err := o.Started(m.Name); err != nil {
+			return err
+		}
 	}
 
 	deadline := time.Now().Add(m.MaxDuration)
