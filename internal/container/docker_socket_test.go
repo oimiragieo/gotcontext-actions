@@ -2,6 +2,7 @@ package container
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	log "github.com/sirupsen/logrus"
@@ -101,7 +102,7 @@ func TestGetSocketAndHostNoHostNoSocketDefaultLocation(t *testing.T) {
 	// Arrange
 	mySocketFile, tmpErr := os.CreateTemp("", "act-*.sock")
 	mySocket := mySocketFile.Name()
-	unixSocket := "unix://" + mySocket
+	unixSocket := "unix://" + filepath.ToSlash(mySocket)
 	defer os.RemoveAll(mySocket)
 	assert.NoError(t, tmpErr)
 	os.Unsetenv("DOCKER_HOST")

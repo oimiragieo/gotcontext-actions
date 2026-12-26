@@ -12,7 +12,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |
 | B9 | Service-container health checks | **NOT STARTED** | Same. |
 | B10 | Pre-push local runner UX | **NOT STARTED** | Same. |
-| B11 | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` Windows slash flake | **OPEN** | Not a product bug. |
+| B11 | `TestGetSocketAndHostNoHostNoSocketDefaultLocation` on Windows | **DONE** 2026-12-26 | The test expected the raw Windows path; the code returns forward slashes. Passes on Windows now. |
 | B12 | `TestGitCloneExecutor` needs the network | **OPEN** | Timed out at 200 s under `-race` in a container on 2026-12-25. Not the merge gate. |
 
 ## Done on this branch (2026-12-25)
