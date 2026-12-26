@@ -59,13 +59,14 @@ lint-js:
 lint-md:
 	npx markdownlint . $(FIX)
 
+# Match the Docker image in the pinned Go flavor action in checks.yml.
 .PHONY: lint-rest
 lint-rest:
 	docker run --rm -it \
 		-v $(PWD):/tmp/lint \
 		-e GITHUB_STATUS_REPORTER=false \
 		-e GITHUB_COMMENT_REPORTER=false \
-		megalinter/megalinter-go:v8
+		ghcr.io/oxsecurity/megalinter-go:v10.2.0
 
 .PHONY: lint
 lint: lint-go lint-rest
