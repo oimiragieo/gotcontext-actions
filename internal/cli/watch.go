@@ -64,24 +64,21 @@ func snapshot(ctx context.Context, options *Input) (map[string]watchedFile, erro
 		if err != nil || path == dir {
 			return err
 		}
-		if slices.Contains(outputs, path) {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		name, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
 		name = filepath.ToSlash(name)
 		if entry.IsDir() {
-			if entry.Name() == ".git" || (ignore != nil && ignore.MatchesPath(name+"/")) {
+			name += "/"
+		}
+		if slices.Contains(outputs, path) || entry.Name() == ".git" || (ignore != nil && ignore.MatchesPath(name)) {
+			if entry.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if entry.Name() == ".git" || (ignore != nil && ignore.MatchesPath(name)) {
+		if entry.IsDir() {
 			return nil
 		}
 		info, err := entry.Info()
