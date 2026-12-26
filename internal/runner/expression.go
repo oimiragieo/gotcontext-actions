@@ -572,19 +572,9 @@ func (rc *RunContext) resolveInputs(ctx context.Context, ghc *model.GithubContex
 		return err
 	}
 	for name, input := range contract.Inputs {
-		value := nestedMapLookup(ghc.Event, "inputs", name)
-		if rc.caller != nil {
-			caller := rc.caller.runContext
-			value = caller.Run.Job().With[name]
-			if value != nil {
-				var node yaml.Node
-				if err := node.Encode(value); err != nil {
-					return fmt.Errorf("input %q: %w", name, err)
-				}
-				if err := evaluateInput(ctx, caller.ExprEval, node, &value); err != nil {
-					return fmt.Errorf("input %q: %w", name, err)
-				}
-			}
+		value, err := rc.suppliedInput(ctx, ghc, name)
+		if err != nil {
+			return fmt.Errorf("input %q: %w", name, err)
 		}
 		if value == nil && input.Default.Kind != 0 {
 			if err := evaluateInput(ctx, rc.ExprEval, input.Default, &value); err != nil {
@@ -607,6 +597,25 @@ func (rc *RunContext) resolveInputs(ctx context.Context, ghc *model.GithubContex
 		values[name] = value
 	}
 	return nil
+}
+
+func (rc *RunContext) suppliedInput(ctx context.Context, ghc *model.GithubContext, name string) (interface{}, error) {
+	if rc.caller == nil {
+		return nestedMapLookup(ghc.Event, "inputs", name), nil
+	}
+	caller := rc.caller.runContext
+	value := caller.Run.Job().With[name]
+	if value == nil {
+		return nil, nil
+	}
+	var node yaml.Node
+	if err := node.Encode(value); err != nil {
+		return nil, err
+	}
+	if err := evaluateInput(ctx, caller.ExprEval, node, &value); err != nil {
+		return nil, err
+	}
+	return value, nil
 }
 
 func evaluateInput(ctx context.Context, eval ExpressionEvaluator, node yaml.Node, dest *interface{}) error {
