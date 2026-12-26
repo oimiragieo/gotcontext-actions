@@ -10,3 +10,52 @@ for gotcontext-actions (local CI/CD parity, enterprise layout, and diagnostics)
 are Copyright (c) 2026 gotcontext-actions contributors.
 
 See LICENSE for the full MIT license text that applies to this distribution.
+
+Third-party components
+----------------------
+
+The MIT permission and warranty terms in LICENSE also apply to the
+following MIT-licensed material, with its respective copyright notices.
+
+* Gitea artifact service, artifact.pb.go and common/auth.go
+  Copyright 2024 The Gitea Authors. All rights reserved.
+* GitHub Actions runner hashFiles and action schema
+  Copyright (c) 2019 GitHub
+* GitHub Actions language services workflow schema
+  Copyright GitHub
+* hashFiles runtime dependencies from actions/runner v2.308.0
+  @actions/core 1.9.1 (Copyright 2019 GitHub), @actions/glob 0.1.0 (MIT)
+  @actions/http-client 2.0.1 (Copyright (c) GitHub, Inc. All rights reserved.)
+  balanced-match 1.0.0 and brace-expansion 1.1.11
+  Copyright (c) 2013 Julian Gruber <julian@juliangruber.com>
+  concat-map 0.0.1 (MIT)
+  tunnel 0.0.6 (Copyright (c) 2012 Koichi Kobayashi)
+  uuid 8.3.2 (Copyright (c) 2010-2020 Robert Kieffer and other contributors)
+
+Other terms apply to these components.
+
+* internal/lookpath contains Go-derived code under BSD-3-Clause.
+  See internal/lookpath/LICENSE for the Go Authors' notice and terms.
+* internal/container/docker_cli.go adapts docker/cli v29.3.0
+  cli/command/container/opts.go with import changes under Apache-2.0.
+  See internal/container/DOCKER_LICENSE for the full license.
+
+See docs/provenance.md for versioned sources, changes and verification.
+
+minimatch 3.1.2 (hashFiles)
+---------------------------
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
