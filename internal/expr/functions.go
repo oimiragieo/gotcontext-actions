@@ -240,13 +240,21 @@ func (impl *interperterImpl) hashFiles(paths ...reflect.Value) (string, error) {
 }
 
 func (impl *interperterImpl) getNeedsTransitive(job *model.Job) []string {
-	needs := job.Needs()
-
-	for _, need := range needs {
-		parentNeeds := impl.getNeedsTransitive(impl.config.Run.Workflow.GetJob(need))
-		needs = append(needs, parentNeeds...)
+	jobs := impl.config.Run.Workflow.Jobs
+	seen := make(map[string]bool)
+	var needs []string
+	add := func(j *model.Job) {
+		for _, id := range j.Needs() {
+			if !seen[id] {
+				seen[id] = true
+				needs = append(needs, id)
+			}
+		}
 	}
-
+	add(job)
+	for i := 0; i < len(needs); i++ {
+		add(jobs[needs[i]])
+	}
 	return needs
 }
 
