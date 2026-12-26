@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -989,7 +990,7 @@ func (rc *RunContext) getGithubContext(ctx context.Context) *model.GithubContext
 		RunnerTrackingID: rc.Config.Env["RUNNER_TRACKING_ID"],
 		Repository:       rc.Config.Env["GITHUB_REPOSITORY"],
 		Ref:              rc.Config.Env["GITHUB_REF"],
-		Sha:              rc.Config.Env["SHA_REF"],
+		Sha:              cmp.Or(rc.Config.Env["GITHUB_SHA"], rc.Config.Env["SHA_REF"]),
 		RefName:          rc.Config.Env["GITHUB_REF_NAME"],
 		RefType:          rc.Config.Env["GITHUB_REF_TYPE"],
 		BaseRef:          rc.Config.Env["GITHUB_BASE_REF"],

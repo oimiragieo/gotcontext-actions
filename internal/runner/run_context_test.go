@@ -340,6 +340,14 @@ func TestRunContext_GetBindsAndMounts(t *testing.T) {
 	})
 }
 
+func TestGitHubSHAOverride(t *testing.T) {
+	env := map[string]string{"SHA_REF": "legacy", "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "team/repo"}
+	rc := &RunContext{Config: &Config{Env: env}, Run: &model.Run{Workflow: &model.Workflow{}}}
+	assert.Equal(t, "legacy", rc.getGithubContext(t.Context()).Sha)
+	env["GITHUB_SHA"] = "current"
+	assert.Equal(t, "current", rc.getGithubContext(t.Context()).Sha)
+}
+
 func TestGetGitHubContext(t *testing.T) {
 	log.SetLevel(log.DebugLevel)
 
