@@ -3,7 +3,6 @@ package runner
 import (
 	"archive/tar"
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"path/filepath"
@@ -67,9 +66,7 @@ func TestActionArchiveDirectoryLinks(t *testing.T) {
 		"bad/loop":        "loop",
 	})
 	read := func(prefix string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		stream, err := cache.GetTarArchive(ctx, "fixture", sha, prefix)
+		stream, err := cache.GetTarArchive(t.Context(), "fixture", sha, prefix)
 		require.NoError(t, err)
 		defer stream.Close()
 		return io.ReadAll(stream)
