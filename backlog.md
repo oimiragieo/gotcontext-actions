@@ -7,7 +7,6 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | ID | Item | State | Note |
 | --- | --- | --- | --- |
 | C4 | GPU machines on `--cloud gcp` | **NOT STARTED** | The VM image is Container-Optimized OS without GPU drivers. GPUs work on `--cloud runpod`. |
-| C5 | A job with `container:` gets no `actions/cache` content on a cloud machine | **NOT STARTED** | The store is reached on the machine's loopback address, which such a job cannot see. |
 | C6 | One machine per job for `--cloud` runs started from the command line | **NOT STARTED** | `--cloud-github` already uses one machine per job. |
 | C8 | Per-job machine counts survive a restart of the `--cloud-github` dispatcher | **NOT STARTED** | After a restart a job that cannot start may get three more machines. |
 | B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |
@@ -28,6 +27,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | C1 | Release published, install from it verified | `v0.1.0` published 2026-12-25 from `c72f3e0` (release run 51877511898, 12 archives, provenance attested). The released Windows binary, checksum and attestation verified, ran a workflow with `--cloud gcp` and no `--cloud-runner`: the VM installed the release, the job passed, the VM was deleted after 39 s. Tag one version by name; never `git push --tags`, the clone holds old upstream tags. |
 | C5a | `actions/cache` content outlives the machine | Live 2026-12-25 on gcp and runpod: one machine saved 20 MB, a new machine restored it. The store is this computer's, reached through the SSH connection. Unit test with a forwarded port. |
 | C5b | Cold start measured, action downloads fixed | Measured 2026-12-25 with checkout, setup-node and cache on the released `v0.2.0`: cloning two actions with their history took 56 s of a 107 s gcp run; the image pull took 6 s. Cloud runs now default to `--use-new-action-cache`, which fetches one commit: the job ends after 45 s on gcp and 20 s on runpod. Caching images was not worth building. `v0.2.0` published, installed and its cache verified on both. |
+| C5c | A job with `container:` reaches the cache on gcp | Live 2026-12-25: a plain job and a `container:` job each restored on a second machine. sshd forwards the port on Docker's bridge address, which other machines cannot reach. Runpod has no containers. No unit test for the choice of address. |
 | C0 | `--cloud gcp` and `--cloud runpod`: create, run, fetch artifacts, delete | Live runs on both providers, see `docs/cloud.md` and HANDOFF.md. |
 | B1/B2 | Go 1.26.12, `x/net` v0.65.0, `x/crypto` v0.62.0, otel v1.48.0 | `govulncheck ./...` → `No vulnerabilities found.` on go1.26.12. |
 | B3 | Lint debt | `golangci-lint` v2.11.4 on a clean Linux clone of `54db597`: `0 issues.` |

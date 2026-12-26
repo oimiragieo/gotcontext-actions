@@ -77,7 +77,7 @@ Not run live: a job cancelled while its machine boots (unit tested), more queued
 
 ## Known limits
 
-See backlog. The one a user meets first: a job with `container:` gets no `actions/cache` content (C5). The shallow action fetch (C5b) is on `main`, not in `v0.2.0`.
+See backlog. The one a user meets first: the shallow action fetch (C5b) and the cache for `container:` jobs (C5c) are on `main`, not in `v0.2.0`.
 
 ## Cloud accounts used
 

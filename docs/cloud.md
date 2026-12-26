@@ -194,7 +194,6 @@ on the machine, no cost while nothing runs.
 
 - The content travels over this computer's internet connection. For a large
   cache on a slow line, `--no-cache-server` can be faster.
-- A job with `container:` cannot reach the store and starts without a cache.
 - A cache saved on gcp is not found on runpod and the other way round when
   the two compress differently, which `actions/cache` treats as two caches.
 - With `--cloud-github`, GitHub's own runner uses GitHub's cache service

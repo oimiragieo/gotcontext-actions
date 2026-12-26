@@ -24,17 +24,24 @@ const (
 	gcpRoot = "/var/lib/google/gotcontext-actions"
 )
 
+// gcpBridge is Docker's default bridge address, which no other machine can reach.
+const gcpBridge = "172.17.0.1"
+
 var gcpZones = []string{"us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"}
 
 // gcpStartup makes sshd serve the key this run expects. The metadata it is
 // passed through holds no secrets of the workflow, and the key dies with the machine.
+// It also lets containers reach a port forwarded to gcpBridge, for the cache.
 const gcpStartup = `#!/bin/bash
 set -eu
 umask 077
 f=$(sshd -T | awk '$1 == "hostkey" {print $2; exit}')
 echo %s | base64 -d > "$f"
 ssh-keygen -y -f "$f" > "$f.pub"
+sed -i '1i GatewayPorts clientspecified' /etc/ssh/sshd_config
 systemctl restart sshd
+iptables -w -I INPUT -i docker0 -p tcp -j ACCEPT
+iptables -w -I INPUT -i br-+ -p tcp -j ACCEPT
 `
 
 // GCPProvider runs spot virtual machines through the gcloud CLI, which
@@ -123,7 +130,7 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 		)
 		if err == nil {
 			ip, err := gcpAddress(out)
-			return Endpoint{Addr: ip + ":22", User: gcpUser, Root: gcpRoot}, err
+			return Endpoint{Addr: ip + ":22", User: gcpUser, Root: gcpRoot, Bridge: gcpBridge}, err
 		}
 		if !gcpNoCapacity(err) {
 			break

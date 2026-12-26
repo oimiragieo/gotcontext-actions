@@ -53,6 +53,9 @@ type Endpoint struct {
 	Addr string // host:port
 	User string // commands run through sudo unless this is root
 	Root string // directory for the run, on a filesystem that allows executables
+	// Bridge is an address of the machine that its containers can reach and
+	// other machines cannot, where sshd accepts a forwarded port. Empty for none.
+	Bridge string
 }
 
 // Provider creates and deletes machines.
@@ -146,14 +149,15 @@ func runOnce(ctx context.Context, o Options) (err error) {
 
 	start := time.Now()
 	logger.Infof("\u2601  Creating cloud machine %s (deleted after the run, and by the provider after %s at the latest)", m.Name, m.MaxDuration)
-	client, root, sudo, err := connect(runCtx, o.Provider, m, loginKey, hostKey.PublicKey())
+	client, ep, err := connect(runCtx, o.Provider, m, loginKey, hostKey.PublicKey())
 	if err != nil {
 		return explain(ctx, runCtx, err)
 	}
 	defer client.Close()
 	logger.Infof("\u2601  Machine ready after %s, uploading", time.Since(start).Round(time.Second))
 
-	r := &remote{client: client, root: root, sudo: sudo, stdout: o.Stdout, stderr: o.Stderr}
+	root := ep.Root
+	r := &remote{client: client, root: root, sudo: ep.User != "root", bridge: ep.Bridge, stdout: o.Stdout, stderr: o.Stderr}
 	if err := r.upload(runCtx, o); err != nil {
 		return explain(ctx, runCtx, fmt.Errorf("upload to cloud machine: %w", err))
 	}
@@ -188,18 +192,18 @@ func runOnce(ctx context.Context, o Options) (err error) {
 	return runErr
 }
 
-func connect(ctx context.Context, p Provider, m Machine, login ssh.Signer, host ssh.PublicKey) (*ssh.Client, string, bool, error) {
+func connect(ctx context.Context, p Provider, m Machine, login ssh.Signer, host ssh.PublicKey) (*ssh.Client, Endpoint, error) {
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
 	ep, err := p.Create(ctx, m)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("create cloud machine: %w", err)
+		return nil, ep, fmt.Errorf("create cloud machine: %w", err)
 	}
 	client, err := dial(ctx, ep, login, host)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("connect to cloud machine %s: %w", ep.Addr, err)
+		return nil, ep, fmt.Errorf("connect to cloud machine %s: %w", ep.Addr, err)
 	}
-	return client, ep.Root, ep.User != "root", nil
+	return client, ep, nil
 }
 
 // explain replaces the secondary errors a closed connection causes with the

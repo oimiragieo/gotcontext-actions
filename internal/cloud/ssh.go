@@ -125,6 +125,7 @@ type remote struct {
 	client         *ssh.Client
 	root           string
 	sudo           bool
+	bridge         string
 	stdout, stderr io.Writer
 }
 
@@ -246,12 +247,19 @@ func (r *remote) run(ctx context.Context, args []string) error {
 // cache lets the runner on the machine use a cache server on this computer
 // through the SSH connection, so that the cache outlives the machine. Without
 // it the run still works, with a cache that is lost with the machine.
-// shortcut: the machine's loopback address, which a job with "container:" cannot reach; listen on the Docker bridge when that matters.
+// It listens on the machine's bridge address where there is one, because a
+// job with "container:" cannot reach the loopback address.
 func (r *remote) cache(ctx context.Context, o Options) ([]string, func()) {
 	if o.Cache == nil {
 		return o.Args, func() {}
 	}
-	l, err := r.client.Listen("tcp", "127.0.0.1:0")
+	l, err := net.Listener(nil), errors.New("no bridge")
+	if r.bridge != "" {
+		l, err = r.client.Listen("tcp", r.bridge+":0")
+	}
+	if err != nil {
+		l, err = r.client.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		common.Logger(ctx).Warnf("actions/cache content is lost with the machine, it refused the connection to this computer's cache: %v", err)
 		return o.Args, func() {}
