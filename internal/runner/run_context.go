@@ -743,7 +743,7 @@ func (rc *RunContext) Executor() (common.Executor, error) {
 			ctx, release := acquireJobConcurrency(ctx, rc)
 			defer release()
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return context.Cause(ctx)
 			}
 			return executor(ctx)
 		}

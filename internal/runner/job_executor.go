@@ -218,7 +218,7 @@ func acquireGroup(ctx context.Context, rc *RunContext, conc *model.Concurrency) 
 	if ctx.Value(key) != nil {
 		// A nested job cannot wait for its own ancestor to finish.
 		child, cancel := context.WithCancelCause(ctx)
-		cancel(fmt.Errorf("concurrency group %q already held by caller", group))
+		cancel(errors.Join(context.Canceled, fmt.Errorf("concurrency group %q already held by caller", group)))
 		return child, noop
 	}
 	return cc.Acquire(context.WithValue(ctx, key, true), group, conc.CancelInProgress, conc.Queue)
