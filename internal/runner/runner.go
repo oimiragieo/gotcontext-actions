@@ -134,6 +134,78 @@ func (runner *runnerImpl) configure() (Runner, error) {
 
 // NewPlanExecutor ...
 func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
+	runPlan := runner.workflowPlans(plan)
+	if runner.caller != nil {
+		execute := runPlan
+		runPlan = func(ctx context.Context) error {
+			err := execute(ctx)
+			result := "success"
+			if err != nil {
+				result = "failure"
+			}
+			runner.caller.runContext.result(result)
+			for _, stage := range plan.Stages {
+				for _, run := range stage.Runs {
+					setJobOutputs(ctx, runner.newRunContext(ctx, run, nil))
+					return err
+				}
+			}
+			return err
+		}
+	}
+	return wrapPlanWithConcurrency(runner.config.GetConcurrentJobs(), runPlan)
+}
+
+// Workflows can share a concurrency group. Run independent stage chains
+// so a queued workflow cannot hold up the active workflow's next stage.
+func (runner *runnerImpl) workflowPlans(plan *model.Plan) common.Executor {
+	grouped := false
+	for _, stage := range plan.Stages {
+		for _, run := range stage.Runs {
+			if run.Workflow.Concurrency != nil {
+				grouped = true
+			}
+		}
+	}
+	if !grouped {
+		return runner.stagePlan(plan)
+	}
+	plans := map[*model.Workflow]*model.Plan{}
+	var order []*model.Run
+	for _, stage := range plan.Stages {
+		local := map[*model.Workflow]*model.Stage{}
+		for _, run := range stage.Runs {
+			wf := run.Workflow
+			if plans[wf] == nil {
+				plans[wf] = &model.Plan{}
+				order = append(order, run)
+			}
+			if local[wf] == nil {
+				local[wf] = &model.Stage{}
+				plans[wf].Stages = append(plans[wf].Stages, local[wf])
+			}
+			local[wf].Runs = append(local[wf].Runs, run)
+		}
+	}
+	var execs []common.Executor
+	for _, first := range order {
+		run := runner.stagePlan(plans[first.Workflow])
+		execs = append(execs, func(ctx context.Context) error {
+			if conc := first.Workflow.Concurrency; conc != nil {
+				rc := runner.newRunContext(ctx, first, nil)
+				ctx2, release := acquireGroup(ctx, rc, conc)
+				defer release()
+				if ctx2.Err() != nil {
+					return context.Cause(ctx2)
+				}
+				ctx = ctx2
+			}
+			return run(ctx)
+		})
+	}
+	return common.NewParallelExecutor(runner.config.GetConcurrentJobs(), execs...)
+}
+func (runner *runnerImpl) stagePlan(plan *model.Plan) common.Executor {
 	maxJobNameLen := 0
 
 	stagePipeline := make([]common.Executor, 0)
@@ -258,25 +330,7 @@ func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
 	}
 
 	runPlan := common.NewPipelineExecutor(stagePipeline...).Then(handleFailure(plan))
-	if runner.caller != nil {
-		execute := runPlan
-		runPlan = func(ctx context.Context) error {
-			err := execute(ctx)
-			result := "success"
-			if err != nil {
-				result = "failure"
-			}
-			runner.caller.runContext.result(result)
-			for _, stage := range plan.Stages {
-				for _, run := range stage.Runs {
-					setJobOutputs(ctx, runner.newRunContext(ctx, run, nil))
-					return err
-				}
-			}
-			return err
-		}
-	}
-	return wrapPlanWithConcurrency(runner.config.GetConcurrentJobs(), runPlan)
+	return runPlan
 }
 
 type jobBudgetKey struct{}

@@ -193,10 +193,13 @@ func acquireJobConcurrency(ctx context.Context, rc *RunContext) (context.Context
 	if rc.Run == nil || rc.Run.Job() == nil {
 		return ctx, noop
 	}
-	conc := rc.Run.Job().Concurrency
-	if conc == nil && rc.Run.Workflow != nil {
-		conc = rc.Run.Workflow.Concurrency
-	}
+	return acquireGroup(ctx, rc, rc.Run.Job().Concurrency)
+}
+
+type heldGroup string
+
+func acquireGroup(ctx context.Context, rc *RunContext, conc *model.Concurrency) (context.Context, context.CancelFunc) {
+	noop := func() {}
 	if conc == nil || conc.Group == "" {
 		return ctx, noop
 	}
@@ -205,7 +208,15 @@ func acquireJobConcurrency(ctx context.Context, rc *RunContext) (context.Context
 		return ctx, noop
 	}
 	eval := rc.NewExpressionEvaluator(ctx)
-	return cc.Acquire(ctx, eval.Interpolate(ctx, conc.Group), conc.CancelInProgress, conc.Queue)
+	group := eval.Interpolate(ctx, conc.Group)
+	key := heldGroup(strings.ToLower(group))
+	if ctx.Value(key) != nil {
+		// A nested job cannot wait for its own ancestor to finish.
+		child, cancel := context.WithCancelCause(ctx)
+		cancel(fmt.Errorf("concurrency group %q already held by caller", group))
+		return child, noop
+	}
+	return cc.Acquire(context.WithValue(ctx, key, true), group, conc.CancelInProgress, conc.Queue)
 }
 
 func evaluateJobTimeout(ctx context.Context, rc *RunContext) (context.Context, context.CancelFunc) {
