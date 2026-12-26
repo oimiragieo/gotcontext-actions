@@ -17,24 +17,25 @@ import (
 var _ ExecutionsEnvironment = &HostEnvironment{}
 
 func TestCopyDir(t *testing.T) {
-	dir, err := os.MkdirTemp("", "test-host-env-*")
-	assert.NoError(t, err)
-	defer os.RemoveAll(dir)
-	ctx := context.Background()
-	e := &HostEnvironment{
-		Path:      filepath.Join(dir, "path"),
-		TmpDir:    filepath.Join(dir, "tmp"),
-		ToolCache: filepath.Join(dir, "tool_cache"),
-		ActPath:   filepath.Join(dir, "act_path"),
-		StdOut:    os.Stdout,
-		Workdir:   path.Join("testdata", "scratch"),
+	t.Chdir(t.TempDir())
+	src := filepath.Join(t.TempDir(), "project")
+	dest := t.TempDir()
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	_ = os.MkdirAll(e.Path, 0700)
-	_ = os.MkdirAll(e.TmpDir, 0700)
-	_ = os.MkdirAll(e.ToolCache, 0700)
-	_ = os.MkdirAll(e.ActPath, 0700)
-	err = e.CopyDir(e.Workdir, e.Path, true)(ctx)
+	for name, body := range map[string]string{"job.yml": "name: copy", ".gitignore": "ignored.txt\n", "ignored.txt": "ignored"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &HostEnvironment{Path: dest, Workdir: src, StdOut: io.Discard}
+	if err := e.CopyDir(e.Path, e.Workdir, true)(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dest, "project", "job.yml"))
 	assert.NoError(t, err)
+	assert.Equal(t, "name: copy", string(data))
+	assert.NoFileExists(t, filepath.Join(dest, "project", "ignored.txt"))
 }
 
 func TestGetContainerArchive(t *testing.T) {
