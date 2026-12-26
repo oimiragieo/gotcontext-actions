@@ -28,12 +28,14 @@ func TestRegistrationFailuresDoNotSpendMachineBudget(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "runner")
 	p := &capacityFailure{}
 	for round := range 2 {
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		var attempts atomic.Int32
 		var polls atomic.Int32
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /repos/o/r/actions/runs", func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("status") == "queued" && polls.Add(1) > 60 {
+			// Observe several more polls after exhausting the budget. Counting
+			// polls during startup races against machine creation on slow hosts.
+			if round == 1 && p.attempts.Load() >= githubAttempts && r.URL.Query().Get("status") == "queued" && polls.Add(1) > 3 {
 				cancel()
 			}
 			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":1,"head_repository":{"full_name":"o/r"}}]}`))
@@ -57,10 +59,11 @@ func TestRegistrationFailuresDoNotSpendMachineBudget(t *testing.T) {
 		s := httptest.NewServer(mux)
 		g := GitHubRunner{Repo: "o/r", Kind: GCP, StateFile: state, NewProvider: func() Provider { return p }, MaxMachines: 1, Machine: Machine{MaxDuration: time.Minute}, url: s.URL}
 		err := g.Serve(ctx)
+		cause := ctx.Err()
 		cancel()
 		s.Close()
 		require.NoError(t, err)
-		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.ErrorIs(t, cause, context.Canceled)
 		if round == 0 {
 			require.Equal(t, int32(1), p.attempts.Load())
 			require.Equal(t, int32(4), attempts.Load())
