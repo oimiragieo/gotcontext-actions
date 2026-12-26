@@ -211,7 +211,8 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 		var cancelTimeOut context.CancelFunc
 		stepCtx, cancelTimeOut = evaluateStepTimeout(stepCtx, rc.ExprEval, stepModel)
 		defer cancelTimeOut()
-		monitorJobCancellation(ctx, stepCtx, cctx, rc, logger, ifExpression, step, stage, cancelStepCtx)
+		stopMonitor := monitorJobCancellation(ctx, cctx, rc, ifExpression, step, stage, cancelStepCtx)
+		defer stopMonitor()
 		startTime := time.Now()
 		err = executor(stepCtx)
 		executionTime := time.Since(startTime)
@@ -252,22 +253,18 @@ func runStepExecutor(step step, stage stepStage, executor common.Executor) commo
 	}
 }
 
-func monitorJobCancellation(ctx context.Context, stepCtx context.Context, jobCancellationCtx context.Context, rc *RunContext, logger logrus.FieldLogger, ifExpression string, step step, stage stepStage, cancelStepCtx context.CancelFunc) {
-	if !rc.Cancelled && jobCancellationCtx != nil {
-		go func() {
-			select {
-			case <-jobCancellationCtx.Done():
-				rc.Cancelled = true
-				logger.Infof("Reevaluate condition %v due to cancellation", ifExpression)
-				keepStepRunning, err := isStepEnabled(ctx, ifExpression, step, stage)
-				logger.Infof("Result condition keepStepRunning=%v", keepStepRunning)
-				if !keepStepRunning || err != nil {
-					cancelStepCtx()
-				}
-			case <-stepCtx.Done():
-			}
-		}()
+// Decide cancellation policy while this goroutine owns the step state.
+// The callback only signals cancellation, never touching mutable job data.
+func monitorJobCancellation(ctx, jobCtx context.Context, rc *RunContext, condition string, step step, stage stepStage, cancel context.CancelFunc) func() bool {
+	if !rc.Cancelled && jobCtx != nil {
+		rc.Cancelled = true
+		keep, err := isStepEnabled(ctx, condition, step, stage)
+		rc.Cancelled = false
+		if !keep || err != nil {
+			return context.AfterFunc(jobCtx, cancel)
+		}
 	}
+	return func() bool { return false }
 }
 
 func evaluateStepTimeout(ctx context.Context, exprEval ExpressionEvaluator, stepModel *model.Step) (context.Context, context.CancelFunc) {
