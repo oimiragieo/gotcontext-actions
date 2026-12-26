@@ -134,7 +134,7 @@ func (runner *runnerImpl) configure() (Runner, error) {
 
 // NewPlanExecutor ...
 func (runner *runnerImpl) NewPlanExecutor(plan *model.Plan) common.Executor {
-	runPlan := runner.workflowPlans(plan)
+	runPlan := runner.withInputs(plan, runner.workflowPlans(plan))
 	if runner.caller != nil {
 		execute := runPlan
 		runPlan = func(ctx context.Context) error {
@@ -399,17 +399,19 @@ func selectMatrixes(originalMatrixes []map[string]interface{}, targetMatrixValue
 }
 
 func (runner *runnerImpl) newRunContext(ctx context.Context, run *model.Run, matrix map[string]interface{}) *RunContext {
+	values, _ := ctx.Value(inputKey{run.Workflow}).(map[string]interface{})
 	if matrix != nil {
 		run = cellRun(run)
 	}
 	rc := &RunContext{
-		Config:        runner.config,
-		Run:           run,
-		EventJSON:     runner.eventJSON,
-		StepResults:   make(map[string]*model.StepResult),
-		Matrix:        matrix,
-		caller:        runner.caller,
-		stepSummaries: make(map[string]string),
+		Config:         runner.config,
+		workflowInputs: values,
+		Run:            run,
+		EventJSON:      runner.eventJSON,
+		StepResults:    make(map[string]*model.StepResult),
+		Matrix:         matrix,
+		caller:         runner.caller,
+		stepSummaries:  make(map[string]string),
 	}
 	rc.ExprEval = rc.NewExpressionEvaluator(ctx)
 	rc.Name = rc.ExprEval.Interpolate(ctx, run.String())

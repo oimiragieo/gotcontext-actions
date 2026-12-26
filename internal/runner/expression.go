@@ -487,7 +487,18 @@ func rewriteSubExpression(ctx context.Context, in string, forceFormat bool) (str
 func getEvaluatorInputs(ctx context.Context, rc *RunContext, step step, ghc *model.GithubContext) map[string]interface{} {
 	inputs := map[string]interface{}{}
 
-	setupWorkflowInputs(ctx, &inputs, rc)
+	resolved := rc.workflowInputs
+	if resolved == nil {
+		resolved = map[string]interface{}{}
+		// Standalone evaluators have no plan boundary. Scheduled runs always
+		// carry the validated values and never decode the contract here.
+		if err := rc.resolveInputs(ctx, ghc, resolved); err != nil {
+			common.Logger(ctx).Error(err)
+		}
+	}
+	if rc.caller != nil {
+		maps.Copy(inputs, resolved)
+	}
 
 	var env map[string]string
 	if step != nil {
@@ -502,73 +513,109 @@ func getEvaluatorInputs(ctx context.Context, rc *RunContext, step step, ghc *mod
 		}
 	}
 
-	if rc.caller == nil && ghc.EventName == "workflow_dispatch" {
-		config := rc.Run.Workflow.WorkflowDispatchConfig()
-		if config != nil && config.Inputs != nil {
-			for k, v := range config.Inputs {
-				value := nestedMapLookup(ghc.Event, "inputs", k)
-				if value == nil {
-					value = v.Default
-				}
-				if v.Type == "boolean" {
-					inputs[k] = value == "true"
-				} else {
-					inputs[k] = value
-				}
-			}
-		}
-	}
-
-	if ghc.EventName == "workflow_call" {
-		config := rc.Run.Workflow.WorkflowCallConfig()
-		if config != nil && config.Inputs != nil {
-			for k, v := range config.Inputs {
-				value := nestedMapLookup(ghc.Event, "inputs", k)
-				if value == nil {
-					if err := v.Default.Decode(&value); err != nil {
-						common.Logger(ctx).Debugf("error decoding default value for %s: %v", k, err)
-					}
-				}
-				if v.Type == "boolean" {
-					inputs[k] = value == "true"
-				} else {
-					inputs[k] = value
-				}
-			}
-		}
+	if rc.caller == nil {
+		maps.Copy(inputs, resolved)
 	}
 	return inputs
 }
 
-func setupWorkflowInputs(ctx context.Context, inputs *map[string]interface{}, rc *RunContext) {
+type inputKey struct{ workflow *model.Workflow }
+
+// Resolve the trigger contract once per workflow before scheduling any job.
+func (runner *runnerImpl) withInputs(plan *model.Plan, execute common.Executor) common.Executor {
+	return func(ctx context.Context) error {
+		if runner.caller == nil && runner.config.EventName != "workflow_dispatch" && runner.config.EventName != "workflow_call" {
+			return execute(ctx)
+		}
+		for _, stage := range plan.Stages {
+			for _, run := range stage.Runs {
+				key := inputKey{run.Workflow}
+				if ctx.Value(key) != nil {
+					continue
+				}
+				values := map[string]interface{}{}
+				ctx = context.WithValue(ctx, key, values)
+				rc := runner.newRunContext(ctx, run, nil)
+				if err := rc.resolveInputs(ctx, rc.getGithubContext(ctx), values); err != nil {
+					return fmt.Errorf("workflow %q: %w", run.Workflow.Name, err)
+				}
+			}
+		}
+		return execute(ctx)
+	}
+}
+
+func (rc *RunContext) resolveInputs(ctx context.Context, ghc *model.GithubContext, values map[string]interface{}) error {
+	event := ghc.EventName
 	if rc.caller != nil {
-		config := rc.Run.Workflow.WorkflowCallConfig()
-
-		for name, input := range config.Inputs {
-			value := rc.caller.runContext.Run.Job().With[name]
-
+		event = "workflow_call"
+	}
+	if event != "workflow_dispatch" && event != "workflow_call" {
+		return nil
+	}
+	// Decode defaults as YAML nodes for both triggers. This preserves the
+	// distinction between an absent default and an explicit false or "".
+	on := rc.Run.Workflow.RawOn
+	if on.Kind != yaml.MappingNode {
+		return nil
+	}
+	var events map[string]yaml.Node
+	if err := on.Decode(&events); err != nil {
+		return err
+	}
+	config := events[event]
+	if config.Kind != yaml.MappingNode {
+		return nil
+	}
+	var contract model.WorkflowCall
+	if err := config.Decode(&contract); err != nil {
+		return err
+	}
+	for name, input := range contract.Inputs {
+		value := nestedMapLookup(ghc.Event, "inputs", name)
+		if rc.caller != nil {
+			caller := rc.caller.runContext
+			value = caller.Run.Job().With[name]
 			if value != nil {
-				node := yaml.Node{}
-				_ = node.Encode(value)
-				if rc.caller.runContext.ExprEval != nil {
-					// evaluate using the calling RunContext (outside)
-					_ = rc.caller.runContext.ExprEval.EvaluateYamlNode(ctx, &node)
+				var node yaml.Node
+				if err := node.Encode(value); err != nil {
+					return fmt.Errorf("input %q: %w", name, err)
 				}
-				_ = node.Decode(&value)
-			}
-
-			if value == nil && config != nil && config.Inputs != nil {
-				def := input.Default
-				if rc.ExprEval != nil {
-					// evaluate using the called RunContext (inside)
-					_ = rc.ExprEval.EvaluateYamlNode(ctx, &def)
+				if err := evaluateInput(ctx, caller.ExprEval, node, &value); err != nil {
+					return fmt.Errorf("input %q: %w", name, err)
 				}
-				_ = def.Decode(&value)
 			}
+		}
+		if value == nil && input.Default.Kind != 0 {
+			if err := evaluateInput(ctx, rc.ExprEval, input.Default, &value); err != nil {
+				return fmt.Errorf("input %q default: %w", name, err)
+			}
+		}
+		if value == nil && input.Required {
+			return fmt.Errorf("input %q is required", name)
+		}
+		if input.Type == "boolean" {
+			switch value {
+			case "true", true:
+				value = true
+			case nil, "false", false:
+				value = false
+			default:
+				return fmt.Errorf("input %q must be a boolean", name)
+			}
+		}
+		values[name] = value
+	}
+	return nil
+}
 
-			(*inputs)[name] = value
+func evaluateInput(ctx context.Context, eval ExpressionEvaluator, node yaml.Node, dest *interface{}) error {
+	if eval != nil {
+		if err := eval.EvaluateYamlNode(ctx, &node); err != nil {
+			return err
 		}
 	}
+	return node.Decode(dest)
 }
 
 func getWorkflowSecrets(ctx context.Context, rc *RunContext) map[string]string {

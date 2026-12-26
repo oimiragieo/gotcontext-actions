@@ -58,6 +58,7 @@ type RunContext struct {
 	caller              *caller // job calling this RunContext (reusable workflows)
 	Cancelled           bool
 	nodeToolFullPath    string
+	workflowInputs      map[string]interface{}
 	stepSummaries       map[string]string
 	summaryOrder        []string
 }
