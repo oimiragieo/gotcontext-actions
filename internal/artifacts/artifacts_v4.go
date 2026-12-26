@@ -92,8 +92,10 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/julienschmidt/httprouter"
@@ -111,6 +113,7 @@ const (
 const signedURLLifetime = 60 * time.Minute
 
 type artifactV4Routes struct {
+	writes [64]sync.Mutex
 	prefix string
 	fs     WriteFS
 	rfs    fs.FS
@@ -224,7 +227,7 @@ func (r *artifactV4Routes) artifactZipPath(runID int64, name string) (string, bo
 	return pathUnder(dir, name+".zip")
 }
 
-func (r artifactV4Routes) buildSignature(endp, expires, artifactName string, taskID int64) []byte {
+func (r *artifactV4Routes) buildSignature(endp, expires, artifactName string, taskID int64) []byte {
 	mac := hmac.New(sha256.New, r.signingKey)
 	// Length-prefix each field so adjacent values cannot be rearranged into the same input.
 	for _, field := range []string{endp, expires, artifactName, strconv.FormatInt(taskID, 10)} {
@@ -238,7 +241,7 @@ func (r artifactV4Routes) buildSignature(endp, expires, artifactName string, tas
 // signedURLHost returns the host[:port] for signed URLs. The request Host is
 // only used when it is a bare authority, and is read per request so concurrent
 // requests cannot change each other's URLs.
-func (r artifactV4Routes) signedURLHost(req *http.Request) (string, bool) {
+func (r *artifactV4Routes) signedURLHost(req *http.Request) (string, bool) {
 	if r.AppURL != "" {
 		return strings.TrimSuffix(r.AppURL, "/"), true
 	}
@@ -249,14 +252,14 @@ func (r artifactV4Routes) signedURLHost(req *http.Request) (string, bool) {
 	return req.Host, true
 }
 
-func (r artifactV4Routes) buildArtifactURL(host, endp, artifactName string, taskID int64) string {
+func (r *artifactV4Routes) buildArtifactURL(host, endp, artifactName string, taskID int64) string {
 	expires := time.Now().Add(signedURLLifetime).Format("2006-01-02 15:04:05.999999999 -0700 MST")
 	uploadURL := "http://" + host + strings.TrimSuffix(r.prefix, "/") +
 		"/" + endp + "?sig=" + base64.URLEncoding.EncodeToString(r.buildSignature(endp, expires, artifactName, taskID)) + "&expires=" + url.QueryEscape(expires) + "&artifactName=" + url.QueryEscape(artifactName) + "&taskID=" + fmt.Sprint(taskID)
 	return uploadURL
 }
 
-func (r artifactV4Routes) verifySignature(ctx *ArtifactContext, endp string) (int64, string, bool) {
+func (r *artifactV4Routes) verifySignature(ctx *ArtifactContext, endp string) (int64, string, bool) {
 	rawTaskID := ctx.Req.URL.Query().Get("taskID")
 	sig := ctx.Req.URL.Query().Get("sig")
 	expires := ctx.Req.URL.Query().Get("expires")
@@ -329,13 +332,19 @@ func (r *artifactV4Routes) createArtifact(ctx *ArtifactContext) {
 		ctx.Error(http.StatusBadRequest, "invalid host")
 		return
 	}
-	file, err := r.fs.OpenWritable(safePath)
-
-	if err != nil {
-		panic(err)
+	if !r.withUpload(ctx, safePath, func(root *os.Root, stage, dest string) error {
+		if _, err := root.Stat(filepath.Dir(dest)); err == nil {
+			return fs.ErrExist
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := root.RemoveAll(filepath.Dir(stage)); err != nil {
+			return err
+		}
+		return root.MkdirAll(filepath.Dir(stage), 0o755)
+	}) {
+		return
 	}
-	file.Close()
-
 	respData := CreateArtifactResponse{
 		Ok:              true,
 		SignedUploadUrl: r.buildArtifactURL(host, "UploadArtifact", artifactName, runID),
@@ -355,32 +364,24 @@ func (r *artifactV4Routes) uploadArtifact(ctx *ArtifactContext) {
 		return
 	}
 
-	comp := ctx.Req.URL.Query().Get("comp")
-	switch comp {
-	case "block", "appendBlock":
-		file, err := r.fs.OpenAppendable(safePath)
-
-		if err != nil {
-			panic(err)
+	if r.withUpload(ctx, safePath, func(root *os.Root, stage, _ string) error {
+		switch ctx.Req.URL.Query().Get("comp") {
+		case "block", "":
+			return writeUpload(root, stage, ctx.Req.Body)
+		case "appendBlock":
+			prev, err := root.Open(stage)
+			if err != nil {
+				return err
+			}
+			defer prev.Close()
+			return writeUpload(root, stage, io.MultiReader(prev, ctx.Req.Body))
+		case "blocklist", "blockList":
+			_, err := root.Stat(stage)
+			return err
+		default:
+			return fs.ErrInvalid
 		}
-		defer file.Close()
-
-		writer, ok := file.(io.Writer)
-		if !ok {
-			panic(errors.New("File is not writable"))
-		}
-
-		if ctx.Req.Body == nil {
-			panic(errors.New("No body given"))
-		}
-
-		_, err = io.Copy(writer, ctx.Req.Body)
-		if err != nil {
-			panic(err)
-		}
-		file.Close()
-		ctx.JSON(http.StatusCreated, "appended")
-	case "blocklist":
+	}) {
 		ctx.JSON(http.StatusCreated, "created")
 	}
 }
@@ -391,11 +392,27 @@ func (r *artifactV4Routes) finalizeArtifact(ctx *ArtifactContext) {
 	if ok := r.parseProtbufBody(ctx, &req); !ok {
 		return
 	}
-	_, _, ok := validateRunIDV4(ctx, req.WorkflowRunBackendId)
+	_, runID, ok := validateRunIDV4(ctx, req.WorkflowRunBackendId)
 	if !ok {
 		return
 	}
 
+	safePath, ok := r.artifactZipPath(runID, req.Name)
+	if !ok {
+		ctx.Error(http.StatusBadRequest)
+		return
+	}
+	if !r.withUpload(ctx, safePath, func(root *os.Root, stage, dest string) error {
+		if err := verifyUpload(root, stage, &req); err != nil {
+			return err
+		}
+		if err := root.MkdirAll(filepath.Dir(filepath.Dir(dest)), 0o755); err != nil {
+			return err
+		}
+		return root.Rename(filepath.Dir(stage), filepath.Dir(dest))
+	}) {
+		return
+	}
 	respData := FinalizeArtifactResponse{
 		Ok:         true,
 		ArtifactId: artifactNameToID(req.Name),
@@ -416,9 +433,10 @@ func (r *artifactV4Routes) listArtifacts(ctx *ArtifactContext) {
 
 	safePath := safeResolve(r.baseDir, fmt.Sprint(runID))
 
-	entries, err := fs.ReadDir(r.rfs, safePath)
-	if err != nil {
-		panic(err)
+	entries, err := fs.ReadDir(r.rfs, filepath.ToSlash(safePath))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		storageError(ctx.Resp, err)
+		return
 	}
 
 	list := []*ListArtifactsResponse_MonolithArtifact{}
@@ -434,10 +452,20 @@ func (r *artifactV4Routes) listArtifacts(ctx *ArtifactContext) {
 				WorkflowJobRunBackendId: req.WorkflowJobRunBackendId,
 				Size:                    0,
 			}
-			if info, err := entry.Info(); err == nil {
-				data.Size = info.Size()
-				data.CreatedAt = timestamppb.New(info.ModTime())
+			file, ok := r.artifactZipPath(runID, entry.Name())
+			if !ok || !entry.IsDir() {
+				continue
 			}
+			info, err := fs.Stat(r.rfs, filepath.ToSlash(file))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				storageError(ctx.Resp, err)
+				return
+			}
+			data.Size = info.Size()
+			data.CreatedAt = timestamppb.New(info.ModTime())
 			list = append(list, data)
 		}
 	}
@@ -489,7 +517,7 @@ func (r *artifactV4Routes) downloadArtifact(ctx *ArtifactContext) {
 		return
 	}
 
-	file, err := r.rfs.Open(safePath)
+	file, err := r.rfs.Open(filepath.ToSlash(safePath))
 	if err != nil {
 		log.Errorf("Error open artifact: %v", err)
 		ctx.Error(http.StatusNotFound, "artifact not found")

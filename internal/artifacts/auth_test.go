@@ -187,6 +187,9 @@ func TestServerV4SignedURLs(t *testing.T) {
 	status, body = doRequest(t, http.MethodPut, created.SignedUploadUrl+"&comp=block", "", "zipdata")
 	require.Equal(t, http.StatusCreated, status, body)
 
+	status, body = doRequest(t, http.MethodPost, srv.URL+ArtifactV4RouteBase+"/FinalizeArtifact", token,
+		`{"workflowRunBackendId":"7","workflowJobRunBackendId":"7","name":"art","size":"7"}`)
+	require.Equal(t, http.StatusOK, status, body)
 	status, body = doRequest(t, http.MethodPost, srv.URL+ArtifactV4RouteBase+"/GetSignedArtifactURL", token,
 		`{"workflow_run_backend_id":"7","workflow_job_run_backend_id":"7","name":"art"}`)
 	require.Equal(t, http.StatusOK, status, body)
