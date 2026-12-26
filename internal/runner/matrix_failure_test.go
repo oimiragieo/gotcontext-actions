@@ -1,10 +1,11 @@
 package runner
 
 import (
-	"github.com/oimiragieo/gotcontext-actions/internal/model"
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/model"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRunnerMatrixFailure(t *testing.T) {

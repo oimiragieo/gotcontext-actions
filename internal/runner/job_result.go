@@ -1,8 +1,9 @@
 package runner
 
 import (
-	"github.com/oimiragieo/gotcontext-actions/internal/model"
 	"maps"
+
+	"github.com/oimiragieo/gotcontext-actions/internal/model"
 )
 
 // Each cell mutates its own steps, outputs and result. Dependencies already

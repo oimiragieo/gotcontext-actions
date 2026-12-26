@@ -1,9 +1,10 @@
 package runner
 
 import (
+	"testing"
+
 	"github.com/oimiragieo/gotcontext-actions/internal/model"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestRunnerPrivateMatrix(t *testing.T) {
