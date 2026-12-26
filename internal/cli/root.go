@@ -340,10 +340,6 @@ func readYamlFile(file string) (map[string]string, error) {
 	return ret, nil
 }
 
-func readEnvs(path string, envs map[string]string) bool {
-	return readEnvsEx(path, envs, false)
-}
-
 func readEnvsEx(path string, envs map[string]string, caseInsensitive bool) bool {
 	if _, err := os.Stat(path); err == nil {
 		var env map[string]string

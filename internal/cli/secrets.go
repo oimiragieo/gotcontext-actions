@@ -9,9 +9,7 @@ import (
 	"golang.org/x/term"
 )
 
-type secrets map[string]string
-
-func newSecrets(secretList []string) secrets {
+func newSecrets(secretList []string) map[string]string {
 	s := make(map[string]string)
 	for _, secretPair := range secretList {
 		secretPairParts := strings.SplitN(secretPair, "=", 2)
@@ -34,9 +32,5 @@ func newSecrets(secretList []string) secrets {
 			s[secretPairParts[0]] = string(val)
 		}
 	}
-	return s
-}
-
-func (s secrets) AsMap() map[string]string {
 	return s
 }

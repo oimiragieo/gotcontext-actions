@@ -26,7 +26,7 @@ line3
 
 func TestReadEnv(t *testing.T) {
 	secrets := map[string]string{}
-	ret := readEnvs(path.Join("testdata", "secrets.yml"), secrets)
+	ret := readEnvsEx(path.Join("testdata", "secrets.yml"), secrets, false)
 	assert.True(t, ret)
 	assert.Equal(t, `line1
 line2
