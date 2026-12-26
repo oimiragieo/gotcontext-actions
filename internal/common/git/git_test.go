@@ -2,14 +2,13 @@ package git
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	"strings"
+
 	"testing"
 
-	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -178,7 +177,7 @@ func TestFindGitRemoteURL(t *testing.T) {
 	assert := assert.New(t)
 
 	basedir := testDir(t)
-	gitConfig()
+	gitConfig(t)
 	err := gitCmd("init", basedir)
 	assert.NoError(err)
 	err = cleanGitHooks(basedir)
@@ -202,7 +201,7 @@ func TestFindGitRemoteURL(t *testing.T) {
 
 func TestGitFindRef(t *testing.T) {
 	basedir := testDir(t)
-	gitConfig()
+	gitConfig(t)
 
 	for name, tt := range map[string]struct {
 		Prepare func(t *testing.T, dir string)
@@ -278,84 +277,62 @@ func TestGitFindRef(t *testing.T) {
 	}
 }
 
-func TestGitCloneExecutor(t *testing.T) {
-	for name, tt := range map[string]struct {
-		Err      error
-		URL, Ref string
-	}{
-		"tag": {
-			Err: nil,
-			URL: "https://github.com/actions/checkout",
-			Ref: "v2",
-		},
-		"branch": {
-			Err: nil,
-			URL: "https://github.com/anchore/scan-action",
-			Ref: "act-fails",
-		},
-		"sha": {
-			Err: nil,
-			URL: "https://github.com/actions/checkout",
-			Ref: "5a4ac9002d0be2fb38bd78e4b4dbde5606d7042f", // v2
-		},
-		"short-sha": {
-			Err: &Error{ErrShortRef, "5a4ac9002d0be2fb38bd78e4b4dbde5606d7042f"},
-			URL: "https://github.com/actions/checkout",
-			Ref: "5a4ac90", // v2
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			clone := NewGitCloneExecutor(NewGitCloneExecutorInput{
-				URL: tt.URL,
-				Ref: tt.Ref,
-				Dir: testDir(t),
-			})
+func fixtureRepo(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, gitCmd("init", "--initial-branch=main", dir))
+	require.NoError(t, gitCmd("-C", dir, "commit", "--allow-empty", "-m", "fixture"))
+	require.NoError(t, gitCmd("-C", dir, "tag", "v2"))
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	return filepath.ToSlash(dir), strings.TrimSpace(string(out))
+}
 
-			err := clone(context.Background())
-			if tt.Err != nil {
-				assert.Error(t, err)
-				assert.Equal(t, tt.Err, err)
-			} else {
-				assert.Empty(t, err)
+func TestGitCloneExecutor(t *testing.T) {
+	gitConfig(t)
+	remote, sha := fixtureRepo(t)
+	for name, ref := range map[string]string{"branch": "main", "tag": "v2", "sha": sha, "short-sha": sha[:7]} {
+		t.Run(name, func(t *testing.T) {
+			target := t.TempDir()
+			err := NewGitCloneExecutor(NewGitCloneExecutorInput{URL: remote, Dir: target, Ref: ref})(t.Context())
+			if name == "short-sha" {
+				require.Equal(t, &Error{ErrShortRef, sha}, err)
+				return
 			}
+			require.NoError(t, err)
+			_, got, err := FindGitRevision(t.Context(), target)
+			require.NoError(t, err)
+			require.Equal(t, sha, got)
 		})
 	}
 }
 
-func gitConfig() {
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		var err error
-		if err = gitCmd("config", "--global", "user.email", "test@test.com"); err != nil {
-			log.Error(err)
-		}
-		if err = gitCmd("config", "--global", "user.name", "Unit Test"); err != nil {
-			log.Error(err)
-		}
+func gitConfig(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "Unit Test")
+		t.Setenv("GIT_"+role+"_EMAIL", "fixture@example.invalid")
 	}
 }
 
 func gitCmd(args ...string) error {
 	cmd := exec.Command("git", args...)
-	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-
-	err := cmd.Run()
-	if exitError, ok := err.(*exec.ExitError); ok {
-		if waitStatus, ok := exitError.Sys().(syscall.WaitStatus); ok {
-			return fmt.Errorf("Exit error %d", waitStatus.ExitStatus())
-		}
-		return exitError
-	}
-	return nil
+	return cmd.Run()
 }
 
 func TestCloneIfRequired(t *testing.T) {
+	gitConfig(t)
+	first, _ := fixtureRepo(t)
+	second, _ := fixtureRepo(t)
 	tempDir := t.TempDir()
 	ctx := context.Background()
 
 	t.Run("clone", func(t *testing.T) {
 		repo, err := CloneIfRequired(ctx, "refs/heads/main", NewGitCloneExecutorInput{
-			URL: "https://github.com/actions/checkout",
+			URL: first,
 			Dir: tempDir,
 		}, common.Logger(ctx))
 		assert.NoError(t, err)
@@ -364,7 +341,7 @@ func TestCloneIfRequired(t *testing.T) {
 
 	t.Run("clone different remote", func(t *testing.T) {
 		repo, err := CloneIfRequired(ctx, "refs/heads/main", NewGitCloneExecutorInput{
-			URL: "https://github.com/actions/setup-go",
+			URL: second,
 			Dir: tempDir,
 		}, common.Logger(ctx))
 		require.NoError(t, err)
@@ -373,6 +350,11 @@ func TestCloneIfRequired(t *testing.T) {
 		remote, err := repo.Remote("origin")
 		require.NoError(t, err)
 		require.Len(t, remote.Config().URLs, 1)
-		assert.Equal(t, "https://github.com/actions/setup-go", remote.Config().URLs[0])
+		assert.Equal(t, second, remote.Config().URLs[0])
 	})
+}
+
+func TestGitCmdSurfacesMissingGit(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	require.Error(t, gitCmd("--version"))
 }
