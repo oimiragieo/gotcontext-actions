@@ -844,3 +844,47 @@ func TestHandler_BindAddress(t *testing.T) {
 	addr := handler.listener.Addr().String()
 	assert.True(t, strings.HasPrefix(addr, "127.0.0.1:"))
 }
+
+func TestCacheRestoreOrder(t *testing.T) {
+	h, err := StartHandler(t.TempDir(), "", "127.0.0.1", 0, nil)
+	require.NoError(t, err)
+	defer h.Close()
+	db, err := h.openDB()
+	require.NoError(t, err)
+	stamp := time.Now().Add(-time.Hour).Unix()
+	save := func(key, version string, created int64, complete bool) uint64 {
+		t.Helper()
+		c := &Cache{Key: key, Version: version, Complete: complete, CreatedAt: created, UsedAt: stamp}
+		require.NoError(t, insertCache(db, c))
+		return c.ID
+	}
+	exact := save("go", "v1", stamp, true)
+	var newest uint64
+	for range 10 {
+		newest = save("go-linux", "v1", stamp, true)
+	}
+	prefix := save("go-arm", "v1", stamp, true)
+	save("go-linux", "v1", stamp-1, true)
+	save("go-linux", "v1", stamp+1, false)
+	save("go-arm", "v2", stamp+1, true)
+
+	check := func(key string, want uint64) {
+		t.Helper()
+		got, err := findCache(db, []string{key}, "v1")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, got.ID, "restore %q", key)
+	}
+	check("go", exact)
+	check("go-linux", newest)
+	check("go-", prefix)
+	require.NoError(t, db.Close())
+
+	h.gcAt = time.Time{}
+	h.gcCache()
+	db, err = h.openDB()
+	require.NoError(t, err)
+	defer db.Close()
+	check("go-linux", newest)
+	check("go-", prefix)
+}

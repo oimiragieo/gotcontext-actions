@@ -1,6 +1,7 @@
 package artifactcache
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -419,7 +421,8 @@ func (h *Handler) middleware(handler httprouter.Handle) httprouter.Handle {
 	}
 }
 
-// if not found, return (nil, nil) instead of an error.
+// findCache returns nil on a miss. CreatedAt stores seconds, so the reservation
+// sequence breaks ties here and when garbage collection keeps one copy.
 func findCache(db *bolthold.Store, keys []string, version string) (*Cache, error) {
 	cache := &Cache{}
 	for _, prefix := range keys {
@@ -428,7 +431,7 @@ func findCache(db *bolthold.Store, keys []string, version string) (*Cache, error
 			bolthold.Where("Key").Eq(prefix).
 				And("Version").Eq(version).
 				And("Complete").Eq(true).
-				SortBy("CreatedAt").Reverse()); err == nil || !errors.Is(err, bolthold.ErrNotFound) {
+				SortBy("CreatedAt", "ID").Reverse()); err == nil || !errors.Is(err, bolthold.ErrNotFound) {
 			if err != nil {
 				return nil, fmt.Errorf("find cache: %w", err)
 			}
@@ -443,7 +446,7 @@ func findCache(db *bolthold.Store, keys []string, version string) (*Cache, error
 			bolthold.Where("Key").RegExp(re).
 				And("Version").Eq(version).
 				And("Complete").Eq(true).
-				SortBy("CreatedAt").Reverse()); err != nil {
+				SortBy("CreatedAt", "ID").Reverse()); err != nil {
 			if errors.Is(err, bolthold.ErrNotFound) {
 				continue
 			}
@@ -573,11 +576,13 @@ func (h *Handler) gcCache() {
 			if result.Count() <= 1 {
 				continue
 			}
-			result.Sort("CreatedAt")
 			caches = caches[:0]
 			result.Reduction(&caches)
-			for _, cache := range caches[:len(caches)-1] {
-				if time.Since(time.Unix(cache.UsedAt, 0)) < keepOld {
+			newest := slices.MaxFunc(caches, func(a, b *Cache) int {
+				return cmp.Or(cmp.Compare(a.CreatedAt, b.CreatedAt), cmp.Compare(a.ID, b.ID))
+			})
+			for _, cache := range caches {
+				if cache == newest || time.Since(time.Unix(cache.UsedAt, 0)) < keepOld {
 					// Keep it since it has been used recently, even if it's old.
 					// Or it could break downloading in process.
 					continue
