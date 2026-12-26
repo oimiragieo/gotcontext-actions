@@ -24,7 +24,7 @@ package artifacts
 // PUT: http://localhost:3000/twirp/github.actions.results.api.v1.ArtifactService/UploadArtifact?sig=mO7y35r4GyjN7fwg0DTv3-Fv1NDXD84KLEgLpoPOtDI=&expires=2024-01-23+21%3A48%3A37.20833956+%2B0100+CET&artifactName=test&taskID=75&comp=block
 // 1.3. Continue Upload Zip Content to Blobstorage (authorized by the URL signature), repeat until everything is uploaded
 // PUT: http://localhost:3000/twirp/github.actions.results.api.v1.ArtifactService/UploadArtifact?sig=mO7y35r4GyjN7fwg0DTv3-Fv1NDXD84KLEgLpoPOtDI=&expires=2024-01-23+21%3A48%3A37.20833956+%2B0100+CET&artifactName=test&taskID=75&comp=appendBlock
-// 1.4. Unknown xml payload to Blobstorage (authorized by the URL signature), ignored for now
+// 1.4. Publish identified blocks in the order declared by the XML block list
 // PUT: http://localhost:3000/twirp/github.actions.results.api.v1.ArtifactService/UploadArtifact?sig=mO7y35r4GyjN7fwg0DTv3-Fv1NDXD84KLEgLpoPOtDI=&expires=2024-01-23+21%3A48%3A37.20833956+%2B0100+CET&artifactName=test&taskID=75&comp=blockList
 // 1.5. FinalizeArtifact
 // Post: /twirp/github.actions.results.api.v1.ArtifactService/FinalizeArtifact
@@ -341,6 +341,9 @@ func (r *artifactV4Routes) createArtifact(ctx *ArtifactContext) {
 		if err := root.RemoveAll(filepath.Dir(stage)); err != nil {
 			return err
 		}
+		if err := root.RemoveAll(blocksDir(stage)); err != nil {
+			return err
+		}
 		return root.MkdirAll(filepath.Dir(stage), 0o755)
 	}) {
 		return
@@ -367,17 +370,20 @@ func (r *artifactV4Routes) uploadArtifact(ctx *ArtifactContext) {
 	if r.withUpload(ctx, safePath, func(root *os.Root, stage, _ string) error {
 		switch ctx.Req.URL.Query().Get("comp") {
 		case "block", "":
+			if id := ctx.Req.URL.Query().Get("blockid"); id != "" {
+				return putBlock(root, stage, id, ctx.Req.Body)
+			}
 			return writeUpload(root, stage, ctx.Req.Body)
 		case "appendBlock":
-			prev, err := root.Open(stage)
-			if err != nil {
+			return stageFile(root, stage, func(f *os.File) error {
+				if err := copyPart(root, f, stage); err != nil {
+					return err
+				}
+				_, err := io.Copy(f, ctx.Req.Body)
 				return err
-			}
-			defer prev.Close()
-			return writeUpload(root, stage, io.MultiReader(prev, ctx.Req.Body))
+			})
 		case "blocklist", "blockList":
-			_, err := root.Stat(stage)
-			return err
+			return assembleBlocks(root, stage, ctx.Req.Body)
 		default:
 			return fs.ErrInvalid
 		}
@@ -409,7 +415,13 @@ func (r *artifactV4Routes) finalizeArtifact(ctx *ArtifactContext) {
 		if err := root.MkdirAll(filepath.Dir(filepath.Dir(dest)), 0o755); err != nil {
 			return err
 		}
-		return root.Rename(filepath.Dir(stage), filepath.Dir(dest))
+		if err := root.Rename(filepath.Dir(stage), filepath.Dir(dest)); err != nil {
+			return err
+		}
+		if err := root.RemoveAll(blocksDir(stage)); err != nil {
+			log.Warnf("cleanup artifact blocks: %v", err)
+		}
+		return nil
 	}) {
 		return
 	}

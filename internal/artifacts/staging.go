@@ -53,13 +53,17 @@ func (r *artifactV4Routes) withUpload(ctx *ArtifactContext, path string, op func
 }
 
 func writeUpload(root *os.Root, path string, body io.Reader) error {
+	return stageFile(root, path, func(f *os.File) error { _, err := io.Copy(f, body); return err })
+}
+
+func stageFile(root *os.Root, path string, write func(*os.File) error) error {
 	tmp := filepath.Join(filepath.Dir(path), ".upload-"+rand.Text())
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer root.Remove(tmp)
-	_, err = io.Copy(f, body)
+	err = write(f)
 	if err == nil {
 		err = f.Sync()
 	}
