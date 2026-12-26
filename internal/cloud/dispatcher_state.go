@@ -49,7 +49,7 @@ func (s *dispatcherState) initialize(file string) error {
 			return err
 		}
 		for _, name := range strings.Fields(string(legacy)) {
-			if !strings.HasPrefix(name, "gca-") || !runID.MatchString(name) {
+			if !strings.HasPrefix(name, "gca-") || !legacyMachineName.MatchString(name) {
 				return fmt.Errorf("invalid legacy machine name %q", name)
 			}
 			if err := b.Put([]byte(name), []byte{1}); err != nil {

@@ -465,7 +465,9 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		log.Debugf("Loading vars from %s", input.Varfile())
 		// Artifacts are stored per run id, so a shared default would mix artifacts from unrelated runs.
 		if envs["GITHUB_RUN_ID"] == "" {
-			envs["GITHUB_RUN_ID"] = strconv.FormatInt(time.Now().UnixMilli(), 10)
+			envs["GITHUB_RUN_ID"] = strconv.FormatInt(time.Now().UnixMicro(), 10)
+		} else if _, err := common.ParseRunID(envs["GITHUB_RUN_ID"]); err != nil {
+			return err
 		}
 
 		vars := newSecrets(input.vars)

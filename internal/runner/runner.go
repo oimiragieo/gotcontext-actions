@@ -105,6 +105,11 @@ func New(runnerConfig *Config) (Runner, error) {
 }
 
 func (runner *runnerImpl) configure() (Runner, error) {
+	if value := runner.config.Env["GITHUB_RUN_ID"]; value != "" && runner.config.ArtifactServerPath != "" {
+		if _, err := common.ParseRunID(value); err != nil {
+			return nil, err
+		}
+	}
 	runner.eventJSON = "{}"
 	if runner.config.EventPath != "" {
 		log.Debugf("Reading event.json from %s", runner.config.EventPath)

@@ -38,6 +38,14 @@ func TestValidateWorkflow(t *testing.T) {
 	require.NoError(t, runWorkflowCommand(t, "on: push\njobs: {call: {uses: ./.github/workflows/job.yml}}", "--validate", "--strict"))
 }
 
+func TestInvalidRunID(t *testing.T) {
+	const wf = "on: push\njobs: {a: {runs-on: linux}}"
+	for _, value := range []string{"0", "004", "-1", "abc", "+7", "9223372036854775808"} {
+		err := runWorkflowCommand(t, wf, "--cloud=invalid", "--env=GITHUB_RUN_ID="+value)
+		require.ErrorContains(t, err, "GITHUB_RUN_ID")
+	}
+}
+
 func TestEmptyCloudPlan(t *testing.T) {
 	const wf = "on: push\njobs: {a: {runs-on: linux}}"
 	err := runWorkflowCommand(t, wf, "--cloud=invalid", "-j", "missing")

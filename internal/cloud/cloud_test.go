@@ -380,7 +380,10 @@ func TestRunReportsFailedDelete(t *testing.T) {
 func TestRunRejectsShortDuration(t *testing.T) {
 	p := &fakeProvider{}
 	require.Error(t, Run(context.Background(), Options{Provider: p}))
-	require.Error(t, Run(context.Background(), Options{Provider: p, Machine: Machine{MaxDuration: time.Hour}, ArtifactDir: "a", RunID: "../x"}))
+	for _, id := range []string{"../x", "abc", "0007", "0", "-1", "9223372036854775808"} {
+		err := Run(t.Context(), Options{Provider: p, Machine: Machine{MaxDuration: time.Hour}, ArtifactDir: "a", RunID: id})
+		require.ErrorContains(t, err, "GITHUB_RUN_ID")
+	}
 	assert.Empty(t, p.created)
 }
 

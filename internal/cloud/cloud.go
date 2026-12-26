@@ -34,7 +34,7 @@ var (
 	errStillBilling    = errors.New("A CLOUD MACHINE MAY STILL BE BILLING")
 	minDuration        = time.Minute
 	teardownRetryDelay = 5 * time.Second
-	runID              = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	legacyMachineName  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
 // Machine describes the machine to create.
@@ -116,8 +116,10 @@ func runOnce(ctx context.Context, o Options) (err error) {
 	if o.Machine.Windows && o.Script == "" {
 		return errors.New("a Windows cloud machine only runs the jobs of --cloud-github")
 	}
-	if o.ArtifactDir != "" && !runID.MatchString(o.RunID) {
-		return fmt.Errorf("GITHUB_RUN_ID %q must consist of letters, digits, _ and - to fetch artifacts", o.RunID)
+	if o.ArtifactDir != "" {
+		if _, err := common.ParseRunID(o.RunID); err != nil {
+			return err
+		}
 	}
 	logger := common.Logger(ctx)
 

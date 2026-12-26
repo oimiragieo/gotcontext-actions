@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1174,11 +1173,11 @@ func setActionRuntimeVars(rc *RunContext, env map[string]string) {
 
 	actionsRuntimeToken := os.Getenv("ACTIONS_RUNTIME_TOKEN")
 	if actionsRuntimeToken == "" {
-		runID := int64(1)
-		if rid, ok := rc.Config.Env["GITHUB_RUN_ID"]; ok {
-			runID, _ = strconv.ParseInt(rid, 10, 64)
+		runID, tokenErr := common.ParseRunID(cmp.Or(rc.Config.Env["GITHUB_RUN_ID"], "1"))
+		if tokenErr != nil {
+			log.Error(tokenErr)
+			return
 		}
-		var tokenErr error
 		actionsRuntimeToken, tokenErr = common.CreateSignedAuthorizationToken(rc.Config.ArtifactServerAuthKey, runID, runID, runID)
 		if tokenErr != nil {
 			log.Errorf("failed to create artifact runtime token: %v", tokenErr)
