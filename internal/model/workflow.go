@@ -33,7 +33,7 @@ type Workflow struct {
 type Concurrency struct {
 	Group            string `yaml:"group"`
 	CancelInProgress bool   `yaml:"cancel-in-progress"`
-	// Queue is GitHub's concurrency.queue (single|max); advisory locally.
+	// Queue is GitHub's concurrency.queue (single|max).
 	Queue string `yaml:"queue"`
 }
 
@@ -48,7 +48,19 @@ func (c *Concurrency) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	}
 	type raw Concurrency
-	return node.Decode((*raw)(c))
+	if err := node.Decode((*raw)(c)); err != nil {
+		return err
+	}
+	switch c.Queue {
+	case "", "single":
+	case "max":
+		if c.CancelInProgress {
+			return errors.New("concurrency.queue max cannot be combined with cancel-in-progress")
+		}
+	default:
+		return fmt.Errorf("invalid concurrency.queue %q", c.Queue)
+	}
+	return nil
 }
 
 // On events for the workflow

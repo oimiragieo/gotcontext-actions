@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 
@@ -12,23 +13,25 @@ type concurrencyKey struct{}
 
 type concurrencyHolder struct {
 	cancel context.CancelFunc
+	ready  chan struct{}
 }
 
 type concurrencyGroup struct {
-	holders []*concurrencyHolder
+	active  *concurrencyHolder
+	pending []*concurrencyHolder
 }
 
 // ConcurrencyController coordinates cancel-in-progress and queue groups for one act run.
 type ConcurrencyController struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
+	mu sync.Mutex
+
 	groups map[string]*concurrencyGroup
 }
 
 // NewConcurrencyController creates an empty controller.
 func NewConcurrencyController() *ConcurrencyController {
 	c := &ConcurrencyController{groups: map[string]*concurrencyGroup{}}
-	c.cond = sync.NewCond(&c.mu)
+
 	return c
 }
 
@@ -44,78 +47,62 @@ func normalizeQueue(queue string) string {
 	}
 }
 
-// Acquire registers this run in group.
-// cancelInProgress cancels whoever currently holds the group.
-// queue "max" lets jobs in the group run together; "single" (and any unknown value) waits until the group is free.
-// Call the returned release when the job finishes.
+// Acquire serializes the group. Single replaces earlier pending work. Max queues up to 100 callers in FIFO order.
 func (c *ConcurrencyController) Acquire(ctx context.Context, group string, cancelInProgress bool, queue string) (context.Context, context.CancelFunc) {
-	if c == nil || group == "" {
+	if c == nil || group == "" || ctx.Err() != nil {
 		return ctx, func() {}
 	}
-	mode := normalizeQueue(queue)
-
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		select {
-		case <-ctx.Done():
-			c.mu.Lock()
-			c.cond.Broadcast()
-			c.mu.Unlock()
-		case <-stop:
-		}
-	}()
-
+	group = strings.ToLower(group)
+	runCtx, cancel := context.WithCancel(ctx)
+	h := &concurrencyHolder{cancel: cancel, ready: make(chan struct{})}
 	c.mu.Lock()
-	for {
-		if err := ctx.Err(); err != nil {
-			c.mu.Unlock()
-			return ctx, func() {}
-		}
-		g := c.groups[group]
-		if g == nil {
-			g = &concurrencyGroup{}
-			c.groups[group] = g
+	g := c.groups[group]
+	if g == nil {
+		g = &concurrencyGroup{active: h}
+		c.groups[group] = g
+		close(h.ready)
+	} else {
+		if normalizeQueue(queue) == "single" {
+			for _, old := range g.pending {
+				old.cancel()
+			}
+			g.pending = nil
 		}
 		if cancelInProgress {
-			for _, h := range g.holders {
-				h.cancel()
-			}
-			g.holders = nil
+			g.active.cancel()
 		}
-		if mode == "max" || len(g.holders) == 0 {
-			runCtx, cancel := context.WithCancel(ctx) //nolint:gosec // release calls cancel through the holder
-			h := &concurrencyHolder{cancel: cancel}
-			g.holders = append(g.holders, h)
-			c.mu.Unlock()
-			return runCtx, func() {
-				c.release(group, h)
-			}
+		if len(g.pending) >= 100 {
+			cancel()
+		} else {
+			g.pending = append(g.pending, h)
 		}
-		c.cond.Wait()
 	}
-}
+	c.mu.Unlock()
 
-func (c *ConcurrencyController) release(group string, h *concurrencyHolder) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	g := c.groups[group]
-	h.cancel()
-	if g == nil {
-		c.cond.Broadcast()
-		return
-	}
-	next := g.holders[:0]
-	for _, cur := range g.holders {
-		if cur != h {
-			next = append(next, cur)
+	release := sync.OnceFunc(func() {
+		cancel()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if g.active != h {
+			if i := slices.Index(g.pending, h); i >= 0 {
+				g.pending = slices.Delete(g.pending, i, i+1)
+			}
+			return
 		}
+		if len(g.pending) == 0 {
+			delete(c.groups, group)
+			return
+		}
+		g.active = g.pending[0]
+		g.pending = slices.Delete(g.pending, 0, 1)
+		close(g.active.ready)
+	})
+	select {
+	case <-h.ready:
+	case <-runCtx.Done():
+		release()
 	}
-	g.holders = next
-	if len(g.holders) == 0 {
-		delete(c.groups, group)
-	}
-	c.cond.Broadcast()
+	return runCtx, release
 }
 
 // WithConcurrencyController stores the controller on the context.

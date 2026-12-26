@@ -19,6 +19,7 @@ func TestConcurrencyController_CancelInProgress(t *testing.T) {
 
 	assert.NoError(t, ctx1.Err())
 
+	go func() { <-ctx1.Done(); rel1() }()
 	ctx2, rel2 := cc.Acquire(ctx, "deploy", true, "single")
 	defer rel2()
 
@@ -56,19 +57,6 @@ func TestConcurrencyController_SingleWaits(t *testing.T) {
 	wg.Wait()
 
 	require.Equal(t, []int{1, 2}, order)
-}
-
-func TestConcurrencyController_MaxOverlaps(t *testing.T) {
-	cc := NewConcurrencyController()
-	ctx := context.Background()
-
-	ctx1, rel1 := cc.Acquire(ctx, "deploy", false, "max")
-	defer rel1()
-	ctx2, rel2 := cc.Acquire(ctx, "deploy", false, "max")
-	defer rel2()
-
-	assert.NoError(t, ctx1.Err())
-	assert.NoError(t, ctx2.Err())
 }
 
 func TestConcurrencyController_UnknownQueueWaits(t *testing.T) {
