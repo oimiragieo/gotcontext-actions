@@ -2,147 +2,52 @@ package runner
 
 import (
 	"archive/tar"
-	"bytes"
-	"context"
 	"io"
-	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-//nolint:gosec
 func TestActionCache(t *testing.T) {
-	shardSkip(t)
-	a := assert.New(t)
-	cache := &GoGitActionCache{
-		Path: os.TempDir(),
-	}
-	ctx := context.Background()
-	cacheDir := "nektos/act-test-actions"
-	repo := "https://github.com/nektos/act-test-actions"
-	refs := []struct {
-		Name     string
-		CacheDir string
-		Repo     string
-		Ref      string
-	}{
-		{
-			Name:     "Fetch Branch Name",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "main",
-		},
-		{
-			Name:     "Fetch Branch Name Absolutely",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "refs/heads/main",
-		},
-		{
-			Name:     "Fetch HEAD",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "HEAD",
-		},
-		{
-			Name:     "Fetch Sha",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "de984ca37e4df4cb9fd9256435a3b82c4a2662b1",
-		},
-	}
-	for _, c := range refs {
-		t.Run(c.Name, func(_ *testing.T) {
-			sha, err := cache.Fetch(ctx, c.CacheDir, c.Repo, c.Ref, "")
-			if !a.NoError(err) || !a.NotEmpty(sha) {
-				return
-			}
-			atar, err := cache.GetTarArchive(ctx, c.CacheDir, sha, "js")
-			if !a.NoError(err) || !a.NotNil(atar) {
-				return
-			}
-			mytar := tar.NewReader(atar)
-			th, err := mytar.Next()
-			if !a.NoError(err) || !a.NotEqual(0, th.Size) {
-				return
-			}
-			buf := &bytes.Buffer{}
-			// G110: Potential DoS vulnerability via decompression bomb (gosec)
-			_, err = io.Copy(buf, mytar)
-			a.NoError(err)
-			str := buf.String()
-			a.NotEmpty(str)
+	_, repo := localActionRepo(t)
+	cache := GoGitActionCache{Path: t.TempDir()}
+	want := fixtureGit(t, repo, "", "rev-parse", "HEAD")
+	fixtureGit(t, repo, "", "tag", "v1")
+	for _, ref := range []string{"main", "refs/heads/main", "HEAD", "v1", want} {
+		t.Run(ref, func(t *testing.T) {
+			ctx := t.Context()
+			sha, err := cache.Fetch(ctx, "fixture", repo, ref, "")
+			require.NoError(t, err)
+			require.Equal(t, want, sha)
+			stream, err := cache.GetTarArchive(ctx, "fixture", sha, "js")
+			require.NoError(t, err)
+			defer stream.Close()
+			tr := tar.NewReader(stream)
+			h, err := tr.Next()
+			require.NoError(t, err)
+			require.Equal(t, "file", h.Name)
+			body, err := io.ReadAll(tr)
+			require.NoError(t, err)
+			require.Equal(t, "one", string(body))
+			_, err = tr.Next()
+			require.ErrorIs(t, err, io.EOF)
 		})
 	}
 }
 
 func TestActionCacheFailures(t *testing.T) {
-	shardSkip(t)
-	a := assert.New(t)
-	cache := &GoGitActionCache{
-		Path: os.TempDir(),
+	_, repo := localActionRepo(t)
+	cache := GoGitActionCache{Path: t.TempDir()}
+	for _, ref := range []string{"main", "refs/heads/main", "HEAD", "de984ca37e4df4cb9fd9256435a3b82c4a2662b1"} {
+		t.Run("missing-repo/"+ref, func(t *testing.T) {
+			_, err := cache.Fetch(t.Context(), "missing", repo+"-missing", ref, "")
+			require.Error(t, err)
+		})
 	}
-	ctx := context.Background()
-	cacheDir := "nektos/act-test-actions"
-	repo := "https://github.com/nektos/act-test-actions-not-exist"
-	repoExist := "https://github.com/nektos/act-test-actions"
-	refs := []struct {
-		Name     string
-		CacheDir string
-		Repo     string
-		Ref      string
-	}{
-		{
-			Name:     "Fetch Branch Name",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "main",
-		},
-		{
-			Name:     "Fetch Branch Name Absolutely",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "refs/heads/main",
-		},
-		{
-			Name:     "Fetch HEAD",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "HEAD",
-		},
-		{
-			Name:     "Fetch Sha",
-			CacheDir: cacheDir,
-			Repo:     repo,
-			Ref:      "de984ca37e4df4cb9fd9256435a3b82c4a2662b1",
-		},
-		{
-			Name:     "Fetch Branch Name no existing",
-			CacheDir: cacheDir,
-			Repo:     repoExist,
-			Ref:      "main2",
-		},
-		{
-			Name:     "Fetch Branch Name Absolutely no existing",
-			CacheDir: cacheDir,
-			Repo:     repoExist,
-			Ref:      "refs/heads/main2",
-		},
-		{
-			Name:     "Fetch Sha no existing",
-			CacheDir: cacheDir,
-			Repo:     repoExist,
-			Ref:      "de984ca37e4df4cb9fd9256435a3b82c4a2662b2",
-		},
-	}
-	for _, c := range refs {
-		t.Run(c.Name, func(t *testing.T) {
-			_, err := cache.Fetch(ctx, c.CacheDir, c.Repo, c.Ref, "")
-			t.Logf("%s\n", err)
-			if !a.Error(err) {
-				return
-			}
+	for _, ref := range []string{"missing", "refs/heads/missing", "de984ca37e4df4cb9fd9256435a3b82c4a2662b2"} {
+		t.Run("missing-ref/"+ref, func(t *testing.T) {
+			_, err := cache.Fetch(t.Context(), "fixture", repo, ref, "")
+			require.Error(t, err)
 		})
 	}
 }
