@@ -372,68 +372,23 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 		// Resolved paths, endpoints, and run IDs belong to one invocation.
 		current := *options
 		input := &current
-		planner, err := model.NewWorkflowPlanner(input.WorkflowsPath(), input.noWorkflowRecurse, input.strict)
-		if err != nil {
-			return err
-		}
-
-		if input.validate {
-			plan, err := planner.PlanAll()
-			if err != nil {
-				return err
-			}
-			if len(plan.Stages) == 0 {
-				return errors.New("no jobs found to validate")
-			}
-			return nil
-		}
-
-		var eventData []byte
-		var payload *model.EventPayload
-		if input.eventPath != "" {
-			eventData, err = os.ReadFile(input.EventPath())
-			if err != nil {
-				return err
-			}
-			if err := json.Unmarshal(eventData, &payload); err != nil {
-				return fmt.Errorf("read event payload: %w", err)
-			}
-			if payload == nil {
-				return errors.New("event payload must be a JSON object")
-			}
-		}
-
-		plan, eventName, plannerErr := input.selectPlan(planner, args, payload)
-		if plan == nil {
+		run, plannerErr := input.planRun(args)
+		if run == nil {
 			return plannerErr
 		}
-		if input.list {
-			return errors.Join(printList(plan), plannerErr)
-		}
-		if input.graph {
-			return errors.Join(drawGraph(plan), plannerErr)
-		}
-		if len(plan.Stages) == 0 {
-			if plannerErr != nil {
-				return plannerErr
-			}
-			return errors.New("Could not find any stages to run. View the valid jobs with `gotcontext-actions --list`")
-		}
-
 		matrixes, err := parseMatrix(input.matrix)
 		if err != nil {
 			return err
 		}
 
 		input.configureDocker()
-		run := workflowRun{plan: plan, eventName: eventName, eventData: eventData}
 		if err := run.loadInputs(ctx, input); err != nil {
 			return err
 		}
 		log.Debugf("Evaluated matrix inclusions: %v", matrixes)
 
 		if input.cloud.provider != "" && !input.dryrun {
-			err := runInCloud(ctx, cmd, input, run)
+			err := runInCloud(ctx, cmd, input, *run)
 			return errors.Join(err, plannerErr)
 		}
 
@@ -478,7 +433,7 @@ func workflowExecutor(cmd *cobra.Command, args []string, options *Input) common.
 			common.Logger(ctx).Infof("OIDC mock listening at %s (not trusted by cloud providers)", oidcServer.URL)
 		}
 
-		err = r.NewPlanExecutor(plan)(common.WithDryrun(ctx, input.dryrun))
+		err = r.NewPlanExecutor(run.plan)(common.WithDryrun(ctx, input.dryrun))
 		return errors.Join(err, plannerErr)
 	}
 }
@@ -537,7 +492,7 @@ func (input *Input) preparePlatforms() error {
 	return nil
 }
 
-func (input *Input) localConfig(cmd *cobra.Command, run workflowRun, matrixes map[string]map[string]bool) (*runner.Config, error) {
+func (input *Input) localConfig(cmd *cobra.Command, run *workflowRun, matrixes map[string]map[string]bool) (*runner.Config, error) {
 	defaultbranch, err := cmd.Flags().GetString("defaultbranch")
 	if err != nil {
 		return nil, err
