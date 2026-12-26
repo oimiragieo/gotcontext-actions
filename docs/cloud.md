@@ -140,6 +140,7 @@ image needs `bash`, `timeout` and `/usr/sbin/sshd`.
 | `--cloud-zone` | Zone (gcp) or data center ID (runpod). Repeat to allow several. On gcp the next zone is tried when one has no spot capacity |
 | `--cloud-project` | Google Cloud project, when it is not the gcloud default |
 | `--cloud-pod-image` | Image for the Runpod pod |
+| `--cloud-image` | Boot image of the gcp VM as `project/family`. It must be built from Container-Optimized OS. Use it for a disk that already holds the Docker images your jobs pull |
 | `--cloud-disk` | Disk size in GB |
 | `--cloud-max-duration` | Hard limit for the machine's lifetime. Default `1h` |
 | `--cloud-runner` | linux/amd64 build of this program to upload |

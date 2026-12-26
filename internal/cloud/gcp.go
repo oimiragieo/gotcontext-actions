@@ -41,6 +41,9 @@ systemctl restart sshd
 // already knows the user's account and project.
 type GCPProvider struct {
 	Project string // empty for the gcloud default
+	// Image is the boot image as "project/family", empty for Container-Optimized OS.
+	// It must be built from Container-Optimized OS: the startup script and the paths depend on it.
+	Image string
 
 	zones  []string // zones where a create was attempted
 	gcloud func(ctx context.Context, args ...string) ([]byte, error)
@@ -101,6 +104,13 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 	if len(zones) == 0 {
 		zones = gcpZones
 	}
+	imageProject, imageFamily := "cos-cloud", "cos-stable"
+	if g.Image != "" {
+		var ok bool
+		if imageProject, imageFamily, ok = strings.Cut(g.Image, "/"); !ok || imageProject == "" || imageFamily == "" {
+			return Endpoint{}, fmt.Errorf("--cloud-image %q: want project/family", g.Image)
+		}
+	}
 	for _, zone := range zones {
 		g.zones = append(g.zones, zone)
 		var out []byte
@@ -110,8 +120,8 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 			"--provisioning-model=SPOT",
 			"--instance-termination-action=DELETE",
 			fmt.Sprintf("--max-run-duration=%ds", int(m.MaxDuration.Seconds())),
-			"--image-family=cos-stable",
-			"--image-project=cos-cloud",
+			"--image-family="+imageFamily,
+			"--image-project="+imageProject,
 			fmt.Sprintf("--boot-disk-size=%dGB", m.DiskGB),
 			"--boot-disk-type=pd-balanced",
 			"--labels="+Label+"=ephemeral",
