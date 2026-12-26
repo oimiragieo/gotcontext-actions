@@ -476,6 +476,21 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		matrixes := parseMatrix(input.matrix)
 		log.Debugf("Evaluated matrix inclusions: %v", matrixes)
 
+		var eventData []byte
+		var payload *model.EventPayload
+		if input.eventPath != "" {
+			eventData, err = os.ReadFile(input.EventPath())
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(eventData, &payload); err != nil {
+				return fmt.Errorf("read event payload: %w", err)
+			}
+			if payload == nil {
+				return errors.New("event payload must be a JSON object")
+			}
+		}
+
 		jobID, err := cmd.Flags().GetString("job")
 		if err != nil {
 			return err
@@ -518,7 +533,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			filterPlan, plannerErr = planner.PlanJob(jobID)
 		} else if filterEventName != "" {
 			log.Debugf("Preparing plan for a event: %s", filterEventName)
-			filterPlan, plannerErr = planner.PlanEvent(filterEventName)
+			filterPlan, plannerErr = planner.PlanEventWithPayload(filterEventName, payload)
 		} else {
 			log.Debugf("Preparing plan with all jobs")
 			filterPlan, plannerErr = planner.PlanAll()
@@ -571,7 +586,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			plan, plannerErr = planner.PlanJob(jobID)
 		} else {
 			log.Debugf("Planning jobs for event: %s", eventName)
-			plan, plannerErr = planner.PlanEvent(eventName)
+			plan, plannerErr = planner.PlanEventWithPayload(eventName, payload)
 		}
 		if plan == nil || len(plan.Stages) == 0 {
 			if plannerErr != nil {
@@ -581,7 +596,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 		}
 
 		if input.cloud.provider != "" && !input.dryrun {
-			err := runInCloud(ctx, cmd, input, cloudRun{plan: plan, eventName: eventName, envs: envs, inputs: inputs, secrets: secrets, vars: vars})
+			err := runInCloud(ctx, cmd, input, cloudRun{plan: plan, eventName: eventName, eventData: eventData, envs: envs, inputs: inputs, secrets: secrets, vars: vars})
 			return errors.Join(err, plannerErr)
 		}
 
@@ -633,6 +648,7 @@ func newRunCommand(ctx context.Context, input *Input) func(*cobra.Command, []str
 			Actor:                              input.actor,
 			EventName:                          eventName,
 			EventPath:                          input.EventPath(),
+			EventData:                          eventData,
 			DefaultBranch:                      defaultbranch,
 			ForcePull:                          !input.actionOfflineMode && input.forcePull,
 			ForceRebuild:                       input.forceRebuild,

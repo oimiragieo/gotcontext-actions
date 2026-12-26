@@ -28,6 +28,7 @@ type Config struct {
 	ActionOfflineMode                  bool                         // when offline, use caching action contents
 	BindWorkdir                        bool                         // bind the workdir to the job container
 	EventName                          string                       // name of event to run
+	EventData                          []byte                       // the same payload used to filter the plan
 	EventPath                          string                       // path to JSON file to use for event.json in containers
 	DefaultBranch                      string                       // name of the main branch for this repository
 	ReuseContainers                    bool                         // reuse containers to maintain state
@@ -111,7 +112,9 @@ func (runner *runnerImpl) configure() (Runner, error) {
 		}
 	}
 	runner.eventJSON = "{}"
-	if runner.config.EventPath != "" {
+	if runner.config.EventData != nil {
+		runner.eventJSON = string(runner.config.EventData)
+	} else if runner.config.EventPath != "" {
 		log.Debugf("Reading event.json from %s", runner.config.EventPath)
 		eventJSONBytes, err := os.ReadFile(runner.config.EventPath)
 		if err != nil {

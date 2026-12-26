@@ -141,6 +141,7 @@ var cloudFlags = map[string]cloudFlag{
 type cloudRun struct {
 	plan                        *model.Plan
 	eventName                   string
+	eventData                   []byte
 	envs, inputs, secrets, vars map[string]string
 }
 
@@ -389,8 +390,11 @@ func cloudOptions(cmd *cobra.Command, input *Input, run cloudRun) (cloud.Options
 		args = append(args, values.flag+"=../"+values.name)
 	}
 	if input.eventPath != "" {
-		if files["event.json"], err = os.ReadFile(input.EventPath()); err != nil {
-			return cloud.Options{}, err
+		files["event.json"] = run.eventData
+		if run.eventData == nil {
+			if files["event.json"], err = os.ReadFile(input.EventPath()); err != nil {
+				return cloud.Options{}, err
+			}
 		}
 		args = append(args, "--eventpath=../event.json")
 	}

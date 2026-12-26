@@ -15,6 +15,7 @@ import (
 // WorkflowPlanner contains methods for creating plans
 type WorkflowPlanner interface {
 	PlanEvent(eventName string) (*Plan, error)
+	PlanEventWithPayload(string, *EventPayload) (*Plan, error)
 	PlanJob(jobName string) (*Plan, error)
 	PlanAll() (*Plan, error)
 	GetEvents() []string
@@ -198,30 +199,40 @@ type workflowPlanner struct {
 
 // PlanEvent builds a new list of runs to execute in parallel for an event name
 func (wp *workflowPlanner) PlanEvent(eventName string) (*Plan, error) {
+	return wp.PlanEventWithPayload(eventName, nil)
+}
+
+func (wp *workflowPlanner) PlanEventWithPayload(eventName string, payload *EventPayload) (*Plan, error) {
 	plan := new(Plan)
 	if len(wp.workflows) == 0 {
 		log.Debug("no workflows found by planner")
-		return plan, nil
 	}
 	var lastErr error
-
 	for _, w := range wp.workflows {
 		events := w.On()
 		if len(events) == 0 {
 			log.Debugf("no events found for workflow: %s", w.File)
 			continue
 		}
-
-		for _, e := range events {
-			if e == eventName {
-				stages, err := createStages(w, w.GetJobIDs()...)
-				if err != nil {
-					log.Warn(err)
-					lastErr = err
-				} else {
-					plan.mergeStages(stages)
-				}
+		if !slices.Contains(events, eventName) {
+			continue
+		}
+		if payload != nil {
+			match, err := payload.matches(w, eventName)
+			if err != nil {
+				return nil, fmt.Errorf("workflow %s: %w", w.File, err)
 			}
+			if !match {
+				log.Debugf("Event filters skipped %s", w.File)
+				continue
+			}
+		}
+		stages, err := createStages(w, w.GetJobIDs()...)
+		if err != nil {
+			log.Warn(err)
+			lastErr = err
+		} else {
+			plan.mergeStages(stages)
 		}
 	}
 	return plan, lastErr
