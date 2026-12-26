@@ -11,7 +11,7 @@ Honest state + receipts. Newest update: **2026-12-25**, branch `feat/cloud-ephem
 | C5 | Caches that outlive the machine | **NOT STARTED** | Every cloud run starts cold: images, action cache and `actions/cache` content are lost with the machine. |
 | C6 | One machine per job for `--cloud` runs started from the command line | **NOT STARTED** | `--cloud-github` already uses one machine per job. |
 | C8 | Per-job machine counts survive a restart of the `--cloud-github` dispatcher | **NOT STARTED** | After a restart a job that cannot start may get three more machines. |
-| B6 | Dependabot [#19](https://github.com/oimiragieo/gotcontext-actions/pull/19)/[#20](https://github.com/oimiragieo/gotcontext-actions/pull/20) gomod groups, [#21](https://github.com/oimiragieo/gotcontext-actions/pull/21)/[#22](https://github.com/oimiragieo/gotcontext-actions/pull/22) otel | **OPEN** | This branch already moves otel to v1.48.0 and the Go line to 1.26.12, so #21/#22 should close as stale once it lands. Group PRs: one at a time. |
+| B6 | Dependabot [#25](https://github.com/oimiragieo/gotcontext-actions/pull/25) GitHub Actions versions | **OPEN — failing CI** | Its `lint` job fails; it moves megalinter from v8 to v10. #24 (Go modules) was merged as `60d2665` with green CI, #20 closed as superseded. |
 | B8 | Host-mode speed path | **NOT STARTED** | Competitor gap only. |
 | B9 | Service-container health checks | **NOT STARTED** | Same. |
 | B10 | Pre-push local runner UX | **NOT STARTED** | Same. |
