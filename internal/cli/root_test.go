@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/model"
 )
@@ -88,16 +91,15 @@ func TestFlags(t *testing.T) {
 			if testing.Short() && f == "bug-report" {
 				t.Skip("skipping integration test")
 			}
-			rootCmd := createRootCommand(context.Background(), &Input{}, "")
-			err := rootCmd.Flags().Set(f, "true")
-			assert.NoError(t, err)
-			err = newRunCommand(context.Background(), &Input{
-				platforms:     []string{"ubuntu-latest=node:22-bookworm-slim"},
-				workdir:       "../runner/testdata/",
-				workflowsPath: "./basic/push.yml",
-				dryrun:        true,
-			})(rootCmd, []string{})
-			assert.NoError(t, err)
+			project := cliFixture(t)
+			file := filepath.Join(project, "push.yml")
+			require.NoError(t, os.WriteFile(file, []byte("name: fixture\non: push\njobs:\n  demo:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo fixture\n"), 0o600))
+			input := &Input{}
+			rootCmd := createRootCommand(t.Context(), input, "")
+			rootCmd.SetArgs([]string{"--" + f, "-C", project, "-W", "push.yml", "-P", "ubuntu-latest=node:22-bookworm-slim", "--dryrun", "-s", "GITHUB_TOKEN="})
+			require.NoError(t, rootCmd.ExecuteContext(t.Context()))
+			require.Equal(t, project, input.workdir)
+			require.Contains(t, input.secrets, "GITHUB_TOKEN=")
 		})
 	}
 }
