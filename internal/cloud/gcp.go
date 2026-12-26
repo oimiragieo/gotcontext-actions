@@ -68,6 +68,25 @@ type GCPProvider struct {
 	gcloud func(ctx context.Context, args ...string) ([]byte, error)
 }
 
+// ResolveProject snapshots the dispatcher's default project at startup.
+// Use the returned project for both recovery state and every new provider.
+func (g *GCPProvider) ResolveProject(ctx context.Context) (string, error) {
+	if g.Project != "" {
+		return g.Project, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := g.command(ctx, "config", "get-value", "project")
+	if err != nil {
+		return "", fmt.Errorf("resolve default Google Cloud project: %w", err)
+	}
+	project := strings.TrimSpace(string(out))
+	if project == "" || project == "(unset)" || strings.ContainsAny(project, " \t\n\r") {
+		return "", errors.New("set --cloud-project or configure a default gcloud project")
+	}
+	return project, nil
+}
+
 func (g *GCPProvider) command(ctx context.Context, args ...string) ([]byte, error) {
 	if g.Project != "" {
 		args = append(args, "--project="+g.Project)
