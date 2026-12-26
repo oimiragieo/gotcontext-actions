@@ -182,14 +182,20 @@ func (s *Storage) Serve(w http.ResponseWriter, r *http.Request, id uint64) {
 	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
 
-func (s *Storage) Remove(id uint64) {
+func (s *Storage) Remove(id uint64) error {
 	root, err := s.open()
 	if err != nil {
-		return
+		return err
 	}
 	defer root.Close()
-	_ = root.Remove(s.filename(id))
-	_ = root.RemoveAll(s.tempDir(id))
+	if err := root.RemoveAll(s.tempDir(id)); err != nil {
+		return err
+	}
+	err = root.Remove(s.filename(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Storage) filename(id uint64) string {

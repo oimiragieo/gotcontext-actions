@@ -61,7 +61,8 @@ func TestStorageRoundTrip(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Equal(t, "hello world", rr.Body.String())
 
-	s.Remove(3)
+	require.NoError(t, s.Remove(3))
+	require.NoError(t, s.Remove(3), "retry after the files are gone")
 	ok, err = s.Exist(3)
 	require.NoError(t, err)
 	assert.False(t, ok)

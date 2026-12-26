@@ -520,12 +520,7 @@ func (h *Handler) gcCache() {
 		h.logger.Warnf("find caches: %v", err)
 	} else {
 		for _, cache := range caches {
-			h.storage.Remove(cache.ID)
-			if err := db.Delete(cache.ID, cache); err != nil {
-				h.logger.Warnf("delete cache: %v", err)
-				continue
-			}
-			h.logger.Infof("deleted cache: %+v", cache)
+			h.removeCache(db, cache)
 		}
 	}
 
@@ -537,12 +532,7 @@ func (h *Handler) gcCache() {
 		h.logger.Warnf("find caches: %v", err)
 	} else {
 		for _, cache := range caches {
-			h.storage.Remove(cache.ID)
-			if err := db.Delete(cache.ID, cache); err != nil {
-				h.logger.Warnf("delete cache: %v", err)
-				continue
-			}
-			h.logger.Infof("deleted cache: %+v", cache)
+			h.removeCache(db, cache)
 		}
 	}
 
@@ -554,12 +544,7 @@ func (h *Handler) gcCache() {
 		h.logger.Warnf("find caches: %v", err)
 	} else {
 		for _, cache := range caches {
-			h.storage.Remove(cache.ID)
-			if err := db.Delete(cache.ID, cache); err != nil {
-				h.logger.Warnf("delete cache: %v", err)
-				continue
-			}
-			h.logger.Infof("deleted cache: %+v", cache)
+			h.removeCache(db, cache)
 		}
 	}
 
@@ -587,15 +572,23 @@ func (h *Handler) gcCache() {
 					// Or it could break downloading in process.
 					continue
 				}
-				h.storage.Remove(cache.ID)
-				if err := db.Delete(cache.ID, cache); err != nil {
-					h.logger.Warnf("delete cache: %v", err)
-					continue
-				}
-				h.logger.Infof("deleted cache: %+v", cache)
+				h.removeCache(db, cache)
 			}
 		}
 	}
+}
+
+func (h *Handler) removeCache(db *bolthold.Store, cache *Cache) {
+	// Keep the record until removal succeeds so the next collection can retry.
+	if err := h.storage.Remove(cache.ID); err != nil {
+		h.logger.Warnf("remove cache %d: %v", cache.ID, err)
+		return
+	}
+	if err := db.Delete(cache.ID, cache); err != nil {
+		h.logger.Warnf("delete cache: %v", err)
+		return
+	}
+	h.logger.Infof("deleted cache: %+v", cache)
 }
 
 func (h *Handler) responseJSON(w http.ResponseWriter, r *http.Request, code int, v ...any) {

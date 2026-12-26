@@ -889,3 +889,34 @@ func TestCacheRestoreOrder(t *testing.T) {
 	check(newest, "go-linux")
 	check(prefix, "go-")
 }
+
+func TestCacheCleanupRetriesStorageFailure(t *testing.T) {
+	h, err := StartHandler(t.TempDir(), "", "127.0.0.1", 0, nil)
+	require.NoError(t, err)
+	defer h.Close()
+	stamp := time.Now().Add(-time.Hour).Unix()
+	cache := &Cache{Key: "pending", Version: "v1", CreatedAt: stamp, UsedAt: stamp}
+	db, err := h.openDB()
+	require.NoError(t, err)
+	require.NoError(t, insertCache(db, cache))
+	require.NoError(t, db.Close())
+
+	// A non-empty directory makes removal fail on both Unix and Windows.
+	name := filepath.Join(h.storage.rootDir, h.storage.filename(cache.ID))
+	require.NoError(t, os.MkdirAll(name, 0o755))
+	busy := filepath.Join(name, "busy")
+	require.NoError(t, os.WriteFile(busy, []byte("busy"), 0o600))
+	collect := func() error {
+		t.Helper()
+		h.gcAt = time.Time{}
+		h.gcCache()
+		db, err := h.openDB()
+		require.NoError(t, err)
+		defer db.Close()
+		return db.Get(cache.ID, &Cache{})
+	}
+	require.NoError(t, collect(), "the next pass needs the reservation ID")
+	require.NoError(t, os.Remove(busy))
+	require.ErrorIs(t, collect(), bolthold.ErrNotFound)
+	require.NoDirExists(t, name)
+}
