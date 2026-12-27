@@ -53,6 +53,21 @@ func TestCloudDispatcherProject(t *testing.T) {
 	require.Equal(t, "builds/runners", second.Image)
 }
 
+func TestCloudRunnerImage(t *testing.T) {
+	_, input := cloudCommand(t, "--cloud=gcp", "--cloud-github=o/r", "--cloud-project=example-123", "--cloud-runner-image=example/runner:tools")
+	g, err := input.cloud.dispatcher(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "example/runner:tools", g.RunnerImage)
+
+	_, input = cloudCommand(t, "--cloud=runpod", "--cloud-github=o/r", "--cloud-runner-image=example/runner:tools")
+	_, err = input.cloud.dispatcher(t.Context())
+	require.ErrorContains(t, err, "--cloud-runner-image only applies to --cloud gcp")
+
+	cmd, input := cloudCommand(t, "--cloud=gcp", "--cloud-runner-image=example/runner:tools")
+	_, err = cloudOptions(cmd, input, workflowRun{eventName: "push"})
+	require.ErrorContains(t, err, "--cloud-runner-image requires --cloud-github")
+}
+
 func TestCloudImageSelection(t *testing.T) {
 	cmd, input := cloudCommand(t, "--cloud=gcp", "--cloud-image=builds/runners")
 	options, err := cloudOptions(cmd, input, workflowRun{eventName: "push"})

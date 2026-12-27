@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ import (
 
 const (
 	githubAPI = "https://api.github.com"
-	// RunnerImage is GitHub's own runner image, used on machines that have Docker.
+	// RunnerImage is GitHub's own runner image, the default on machines that have Docker.
 	RunnerImage = "ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f"
 	// A job gets at most this many machines.
 	githubAttempts = 3
@@ -65,13 +66,15 @@ export ACTIONS_RUNNER_HOOK_JOB_STARTED="$PWD/job-started.sh"
 // the same path on the host, so that job and service containers, which the
 // host's Docker starts, can mount it. It shares the host's network: the runner
 // publishes the ports of a job's services on the host, and steps reach them at localhost.
-const gcpRunnerScript = `mkdir -p r; cd r
+func gcpRunnerScript(image string) string {
+	return `mkdir -p r; cd r
 ` + githubHook + `export HOME="$PWD" ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat ../jitconfig)"
 rm ../jitconfig
 exec docker run --quiet --rm --network host --user root -e RUNNER_ALLOW_RUNASROOT=1 -e ACTIONS_RUNNER_INPUT_JITCONFIG \
   -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false -e ACTIONS_RUNNER_HOOK_JOB_STARTED \
-  -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" ` + RunnerImage + ` \
+  -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" ` + quote(image) + ` \
   sh -c 'cp -a /home/runner/. . && exec ./run.sh'`
+}
 
 // runpodRunnerScript runs GitHub's runner directly in the pod, which has no Docker.
 const runpodRunnerScript = `mkdir -p r; cd r
@@ -123,6 +126,7 @@ type GitHubRunner struct {
 	NewProvider func() Provider // called once per machine
 	Machine     Machine
 	MaxMachines int
+	RunnerImage string // image of GitHub's runner on gcp Linux machines, empty for RunnerImage
 	// StateFile is the legacy machine list. Its .db sibling stores durable
 	// state per repository, provider and account or project.
 	StateFile  string
@@ -377,7 +381,7 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 		}
 		script = fmt.Sprintf(runpodRunnerScript, quote(url))
 	default:
-		script = gcpRunnerScript
+		script = gcpRunnerScript(cmp.Or(g.RunnerImage, RunnerImage))
 	}
 
 	var jit struct {
