@@ -16,7 +16,7 @@ func TestEmptyMatrixScheduling(t *testing.T) {
 		want         []map[string]any
 	}{
 		{"excluded", excluded, false, []map[string]any{}},
-		{"readded", "{os: [linux], exclude: [{os: linux}], include: [{os: linux}]}", false, []map[string]any{{"os": "linux"}}},
+		{"re-added", "{os: [linux], exclude: [{os: linux}], include: [{os: linux}]}", false, []map[string]any{{"os": "linux"}}},
 		{"filtered", "{os: [linux]}", true, []map[string]any{{"os": "linux"}}},
 		{"no strategy", "", false, []map[string]any{{}}},
 		{"empty axes", "{}", false, []map[string]any{{}}},

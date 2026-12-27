@@ -11,7 +11,7 @@ import (
 )
 
 // Config discovery happens while constructing a command, before flag parsing.
-func cliFixture(t *testing.T) string {
+func cliFixture(t *testing.T, useDocker bool) string {
 	t.Helper()
 	home, project := t.TempDir(), t.TempDir()
 	t.Chdir(project)
@@ -26,7 +26,9 @@ func cliFixture(t *testing.T) string {
 	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
 		t.Setenv(key, "")
 	}
-	t.Setenv("DOCKER_HOST", "unix://"+filepath.ToSlash(filepath.Join(home, "disconnected.sock")))
+	if !useDocker {
+		t.Setenv("DOCKER_HOST", "unix://"+filepath.ToSlash(filepath.Join(home, "disconnected.sock")))
+	}
 	UserHomeDir, CacheHomeDir = home, home
 	xdg.Reload()
 	require.Equal(t, home, xdg.ConfigHome)
@@ -58,7 +60,7 @@ func testMain(args []string) (exitCode int) {
 }
 
 func TestMainHelp(t *testing.T) {
-	cliFixture(t)
+	cliFixture(t, false)
 	exitCode := testMain([]string{"cmd", "--help"})
 	if exitCode != 0 {
 		t.Errorf("Expected exit code 0, got %d", exitCode)
@@ -66,7 +68,7 @@ func TestMainHelp(t *testing.T) {
 }
 
 func TestMainNoArgsError(t *testing.T) {
-	cliFixture(t)
+	cliFixture(t, false)
 	// No event or workflow arguments. Suppress token discovery and image prompts.
 	exitCode := testMain([]string{"cmd", "-s", "GITHUB_TOKEN=", "-P", "ubuntu-latest=node:22-bookworm-slim", "--dryrun"})
 	if exitCode != 1 {

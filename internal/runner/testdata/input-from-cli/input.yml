@@ -1,12 +1,8 @@
 on:
   workflow_dispatch:
     inputs:
-      NAME:
-        description: "A random input name for the workflow"
-        type: string
-        required: true
-      SOME_VALUE:
-        description: "Some other input to pass"
+      SOME_INPUT:
+        description: "Input passed from the CLI"
         type: string
         required: true
 
@@ -17,5 +13,7 @@ jobs:
 
     steps:
       - name: Test with inputs
-        run: |
-          [ -z "${{ github.event.inputs.SOME_INPUT }}" ] && exit 1 || exit 0
+        env:
+          EVENT_INPUT: ${{ github.event.inputs.SOME_INPUT }}
+          TYPED_INPUT: ${{ inputs.SOME_INPUT }}
+        run: test "$EVENT_INPUT" = input && test "$TYPED_INPUT" = input

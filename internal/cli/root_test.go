@@ -89,7 +89,7 @@ func TestFlags(t *testing.T) {
 			if testing.Short() && f == "bug-report" {
 				t.Skip("skipping integration test")
 			}
-			project := cliFixture(t)
+			project := cliFixture(t, f == "bug-report")
 			file := filepath.Join(project, "push.yml")
 			require.NoError(t, os.WriteFile(file, []byte("name: fixture\non: push\njobs:\n  demo:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo fixture\n"), 0o600))
 			input := &Input{}
