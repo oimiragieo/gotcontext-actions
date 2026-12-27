@@ -57,7 +57,7 @@ func TestExpiryAcrossRestart(t *testing.T) {
 	data, err := os.ReadFile(marker)
 	require.NoError(t, err)
 	require.Contains(t, string(data), future)
-	require.NoError(t, os.WriteFile(marker, []byte(strings.Replace(string(data), future, "2000-01-01T00:00:00Z", 1)), 0o600))
+	require.NoError(t, os.WriteFile(marker, []byte(strings.Replace(string(data), future, "2000-01-01T00:00:00Z", 1)), 0o600)) //nolint:gosec // G703: marker is under this test's own temp dir
 	code, _ := doRequest(t, "GET", srv.URL+"/artifact/7/art/art.zip", token, "")
 	require.Equal(t, 404, code)
 	require.NoFileExists(t, path)
