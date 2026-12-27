@@ -39,7 +39,8 @@ type fakeGitHub struct {
 	script     string
 	jobOver    bool          // the job completes without this runner, as soon as the runner is registered
 	staysQueue bool          // the job never leaves the queue
-	stopAfter  time.Duration // with staysQueue, how long to serve
+	stopAfter  time.Duration // the most time to serve; zero is no limit
+	busyUntil  string        // GitHub refuses to remove the runner until this file exists
 }
 
 // serve runs Serve against a fake GitHub that has one job for this tool, one
@@ -56,7 +57,7 @@ func (f fakeGitHub) serve(t *testing.T) (p *fakeProvider, registrations int) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if f.staysQueue {
+	if f.stopAfter > 0 {
 		time.AfterFunc(f.stopAfter, cancel)
 	}
 	var mu sync.Mutex
@@ -92,6 +93,10 @@ func (f fakeGitHub) serve(t *testing.T) (p *fakeProvider, registrations int) {
 		case "GET /repos/o/r/actions/runners/7":
 			_, _ = w.Write([]byte(`{"id":7,"busy":false}`))
 		case "DELETE /repos/o/r/actions/runners/7":
+			if _, err := os.Stat(f.busyUntil); f.busyUntil != "" && err != nil {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 			if !f.staysQueue {
 				status = "completed"
@@ -142,6 +147,13 @@ func TestGitHubRunnerStopsAnIdleMachine(t *testing.T) {
 	p, _ := fakeGitHub{script: "exec sleep 60", jobOver: true}.serve(t)
 	assert.Less(t, time.Since(start), 30*time.Second, "a machine whose job was cancelled must not wait for its limit")
 	assert.Len(t, p.created, 1)
+	assert.Equal(t, p.created, p.deleted[1:])
+}
+
+func TestGitHubRunnerKeepsAMachineThatJustTookAnotherJob(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker")
+	p, _ := fakeGitHub{script: "sleep 1; echo done > " + quote(marker), jobOver: true, busyUntil: marker, stopAfter: 5 * time.Second}.serve(t)
+	assert.FileExists(t, marker, "GitHub still said not busy, but refused to remove the runner: its job must finish")
 	assert.Equal(t, p.created, p.deleted[1:])
 }
 
