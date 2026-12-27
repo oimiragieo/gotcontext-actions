@@ -31,6 +31,7 @@ type cloudInput struct {
 	zones       []string
 	project     string
 	podImage    string
+	image       string
 	diskGB      int
 	maxDuration time.Duration
 	retries     int
@@ -44,6 +45,7 @@ func (c *cloudInput) addFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&c.machine, "cloud-machine", "", "Machine type. gcp: default e2-standard-4. runpod: <cpu flavor>-<vCPUs> or a GPU ID, default cpu3g-4")
 	flags.StringArrayVar(&c.zones, "cloud-zone", nil, "Zone (gcp) or data center ID (runpod). Repeat it to allow several")
 	flags.StringVar(&c.project, "cloud-project", "", "Google Cloud project. Defaults to the gcloud project")
+	flags.StringVar(&c.image, "cloud-image", "", "Linux boot image for gcp as project/family, built from Container-Optimized OS. Defaults to cos-cloud/cos-stable")
 	flags.StringVar(&c.podImage, "cloud-pod-image", "", "Image for the runpod pod, it must contain sshd. Defaults to "+cloud.RunPodImage)
 	flags.IntVar(&c.diskGB, "cloud-disk", 0, "Disk size in GB. 0 uses the provider default")
 	flags.DurationVar(&c.maxDuration, "cloud-max-duration", time.Hour, "The provider deletes the machine after this time, even if this computer is offline")
@@ -103,6 +105,7 @@ var cloudFlags = map[string]cloudFlag{
 	"cloud-zone":              cloudHandled,
 	"cloud-project":           cloudHandled,
 	"cloud-pod-image":         cloudHandled,
+	"cloud-image":             cloudHandled,
 	"cloud-disk":              cloudHandled,
 	"cloud-max-duration":      cloudHandled,
 	"cloud-runner":            cloudHandled,
@@ -236,7 +239,7 @@ func (c *cloudInput) dispatcher(ctx context.Context) (*cloud.GitHubRunner, error
 			return nil, err
 		}
 		g.StateScope = project
-		g.NewProvider = func() cloud.Provider { return &cloud.GCPProvider{Project: project} }
+		g.NewProvider = func() cloud.Provider { return &cloud.GCPProvider{Project: project, Image: p.Image} }
 	case *cloud.RunPodProvider:
 		g.NewProvider = func() cloud.Provider { pod := *p; return &pod }
 	}
@@ -249,8 +252,16 @@ func (c *cloudInput) newProvider(plan *model.Plan) (cloud.Provider, error) {
 		if c.podImage != "" {
 			return nil, errors.New("--cloud-pod-image only applies to --cloud runpod")
 		}
-		return &cloud.GCPProvider{Project: c.project}, nil
+		g := &cloud.GCPProvider{Project: c.project, Image: c.image}
+		// Reject malformed overrides before a dispatcher registers a runner or spends an attempt.
+		if _, _, err := g.LinuxImage(); err != nil {
+			return nil, err
+		}
+		return g, nil
 	case cloud.RunPod:
+		if c.image != "" {
+			return nil, errors.New("--cloud-image only applies to --cloud gcp")
+		}
 		if c.project != "" {
 			return nil, errors.New("--cloud-project only applies to --cloud gcp")
 		}

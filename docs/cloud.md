@@ -105,8 +105,10 @@ default project. Use one unit per repository and per cloud.
   The dispatcher records each attempt immediately before asking the provider
   for a machine, so an interruption then can spend an attempt even if no
   machine starts. Only confirmed job completion clears the record.
-- On gcp the runner runs in GitHub's `actions-runner` image with access to
+- On Linux GCP VMs the runner runs in GitHub's `actions-runner` image with access to
   the VM's Docker, so `container:`, `services:` and `docker` commands work.
+  The runner shares the VM's network. Steps outside a job container can
+  reach published service ports on `localhost`.
   That image is small: install tools with `setup-*` actions or use
   `container:`. On runpod the runner runs directly in the pod, without
   Docker.
@@ -174,6 +176,7 @@ it with `--cloud-pod-image`. The image needs `bash`, `timeout` and
 | `--cloud-zone` | Zone (gcp) or data center ID (runpod). Repeat to allow several. On gcp the next zone is tried when one has no spot capacity |
 | `--cloud-project` | Google Cloud project, when it is not the gcloud default |
 | `--cloud-pod-image` | Image for the Runpod pod |
+| `--cloud-image` | Linux GCP boot image as `project/family`. Defaults to `cos-cloud/cos-stable`. Use a Container-Optimized OS image with preloaded Docker images for local or dispatched runs. Windows jobs keep their Windows Server image. |
 | `--cloud-disk` | Disk size in GB |
 | `--cloud-max-duration` | Hard limit for the machine's lifetime. Default `1h` |
 | `--cloud-runner` | linux/amd64 build of this program to upload |

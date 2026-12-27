@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/oimiragieo/gotcontext-actions/internal/common"
 )
@@ -63,9 +64,23 @@ Start-Service sshd
 // already knows the user's account and project.
 type GCPProvider struct {
 	Project string // empty for the gcloud default
+	// Image selects a Linux project/family built from Container-Optimized OS.
+	Image string
 
 	zones  []string // zones where a create was attempted
 	gcloud func(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// LinuxImage resolves the boot source independently of the project that owns the VM.
+func (g *GCPProvider) LinuxImage() (project, family string, err error) {
+	if g.Image == "" {
+		return "cos-cloud", "cos-stable", nil
+	}
+	project, family, _ = strings.Cut(g.Image, "/")
+	if project == "" || family == "" || strings.Contains(family, "/") || strings.IndexFunc(g.Image, unicode.IsSpace) >= 0 {
+		return "", "", fmt.Errorf("--cloud-image %q: want project/family", g.Image)
+	}
+	return project, family, nil
 }
 
 // ResolveProject snapshots the dispatcher's default project at startup.
@@ -112,6 +127,10 @@ func (g *GCPProvider) command(ctx context.Context, args ...string) ([]byte, erro
 }
 
 func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
+	imageProject, imageFamily, err := g.LinuxImage()
+	if err != nil {
+		return Endpoint{}, err
+	}
 	// Checked before a zone is recorded, so a missing CLI is not reported as a machine that may be billing.
 	if g.gcloud == nil {
 		if _, err := exec.LookPath("gcloud"); err != nil {
@@ -127,11 +146,8 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 	keys := filepath.Join(dir, "ssh-keys")
 	script := gcpStartup
 	ep := Endpoint{User: gcpUser, Root: gcpRoot, Bridge: gcpBridge}
-	image := []string{
-		"--image-family=cos-stable", "--image-project=cos-cloud",
-		"--metadata=enable-oslogin=FALSE,block-project-ssh-keys=TRUE",
-		"--metadata-from-file=startup-script=" + startup + ",ssh-keys=" + keys,
-	}
+	metadata := "enable-oslogin=FALSE,block-project-ssh-keys=TRUE"
+	files := "startup-script=" + startup + ",ssh-keys=" + keys
 	if m.Windows {
 		// The image has no SSH server. This installs it during the first start.
 		specialize := filepath.Join(dir, "specialize.cmd")
@@ -140,11 +156,9 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 		}
 		script = gcpWindowsStartup
 		ep = Endpoint{User: gcpUser, Root: gcpWindowsRoot, Windows: true}
-		image = []string{
-			"--image-family=windows-2022-core", "--image-project=windows-cloud",
-			"--metadata=enable-oslogin=FALSE,block-project-ssh-keys=TRUE,enable-windows-ssh=TRUE",
-			"--metadata-from-file=windows-startup-script-ps1=" + startup + ",ssh-keys=" + keys + ",sysprep-specialize-script-cmd=" + specialize,
-		}
+		imageProject, imageFamily = "windows-cloud", "windows-2022-core"
+		metadata += ",enable-windows-ssh=TRUE"
+		files = "windows-startup-script-ps1=" + startup + ",ssh-keys=" + keys + ",sysprep-specialize-script-cmd=" + specialize
 	}
 	if err := os.WriteFile(startup, fmt.Appendf(nil, script, base64.StdEncoding.EncodeToString(m.HostKey)), 0o600); err != nil {
 		return Endpoint{}, err
@@ -172,13 +186,14 @@ func (g *GCPProvider) Create(ctx context.Context, m Machine) (Endpoint, error) {
 			"--provisioning-model=SPOT",
 			"--instance-termination-action=DELETE",
 			fmt.Sprintf("--max-run-duration=%ds", int(m.MaxDuration.Seconds())),
-			image[0], image[1],
+			"--image-family="+imageFamily,
+			"--image-project="+imageProject,
 			fmt.Sprintf("--boot-disk-size=%dGB", m.DiskGB),
 			"--boot-disk-type=pd-balanced",
 			"--labels="+Label+"=ephemeral",
 			// Workflow code must not reach the project through the metadata server.
 			"--no-service-account", "--no-scopes",
-			image[2], image[3],
+			"--metadata="+metadata, "--metadata-from-file="+files,
 			"--format=json",
 		)
 		if err == nil {

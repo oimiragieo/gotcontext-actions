@@ -50,6 +50,7 @@ func TestGCPCreateFallsBackToTheNextZone(t *testing.T) {
 	for _, want := range []string{
 		"--provisioning-model=SPOT", "--instance-termination-action=DELETE", "--max-run-duration=1800s",
 		"--no-service-account", "--no-scopes", "--project=proj",
+		"--image-project=cos-cloud", "--image-family=cos-stable",
 	} {
 		assert.Contains(t, calls[1], want)
 	}
@@ -57,6 +58,36 @@ func TestGCPCreateFallsBackToTheNextZone(t *testing.T) {
 	calls = nil
 	require.NoError(t, g.Delete(context.Background(), m.Name))
 	assert.Len(t, calls, 2, "every zone where a create was attempted is cleaned up")
+}
+
+func TestGCPCreateBootsTheGivenImage(t *testing.T) {
+	var create []string
+	g := &GCPProvider{Project: "compute", Image: "proj/runners", gcloud: func(_ context.Context, args ...string) ([]byte, error) {
+		if args[2] == "create" {
+			create = args
+		}
+		return []byte(`[{"networkInterfaces":[{"accessConfigs":[{"natIP":"192.0.2.1"}]}]}]`), nil
+	}}
+	_, err := g.Create(t.Context(), testMachine())
+	require.NoError(t, err)
+	assert.Contains(t, create, "--image-project=proj")
+	assert.Contains(t, create, "--image-family=runners")
+	assert.Contains(t, create, "--project=compute")
+
+	m := testMachine()
+	m.Windows = true
+	ep, err := g.Create(t.Context(), m)
+	require.NoError(t, err)
+	require.True(t, ep.Windows)
+	assert.Contains(t, create, "--image-project=windows-cloud")
+	assert.Contains(t, create, "--image-family=windows-2022-core")
+	assert.NotContains(t, create, "--image-family=runners")
+
+	create = nil
+	g.Image = "proj/runners/extra"
+	_, err = g.Create(t.Context(), testMachine())
+	assert.ErrorContains(t, err, "want project/family")
+	assert.Empty(t, create)
 }
 
 func TestGCPDeleteFindsAMachineOfAnEarlierProcess(t *testing.T) {

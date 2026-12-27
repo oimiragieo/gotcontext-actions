@@ -38,15 +38,41 @@ func TestCloudModeFlags(t *testing.T) {
 }
 
 func TestCloudDispatcherProject(t *testing.T) {
-	_, input := cloudCommand(t, "--cloud=gcp", "--cloud-github=o/r", "--cloud-project=example-123")
+	_, input := cloudCommand(t, "--cloud=gcp", "--cloud-github=o/r", "--cloud-project=example-123", "--cloud-image=builds/runners")
 	g, err := input.cloud.dispatcher(t.Context())
 	require.NoError(t, err)
 	input.cloud.project = "other"
+	input.cloud.image = "other/image"
 	require.Equal(t, "example-123", g.StateScope)
 	first := g.NewProvider().(*cloud.GCPProvider)
 	second := g.NewProvider().(*cloud.GCPProvider)
 	require.NotSame(t, first, second)
 	require.Equal(t, g.StateScope, second.Project)
+	require.Equal(t, "builds/runners", first.Image)
+	first.Image = ""
+	require.Equal(t, "builds/runners", second.Image)
+}
+
+func TestCloudImageSelection(t *testing.T) {
+	cmd, input := cloudCommand(t, "--cloud=gcp", "--cloud-image=builds/runners")
+	options, err := cloudOptions(cmd, input, workflowRun{eventName: "push"})
+	require.NoError(t, err)
+	require.NotContains(t, strings.Join(options.Args, " "), "--cloud-image")
+	provider, err := input.cloud.newProvider(nil)
+	require.NoError(t, err)
+	require.Equal(t, "builds/runners", provider.(*cloud.GCPProvider).Image)
+
+	_, input = cloudCommand(t, "--cloud=runpod", "--cloud-image=builds/runners")
+	_, err = input.cloud.newProvider(nil)
+	require.ErrorContains(t, err, "--cloud-image only applies to --cloud gcp")
+}
+
+func TestCloudImageRejectedBeforeDispatch(t *testing.T) {
+	for _, image := range []string{"runners", "/runners", "builds/", "builds/path/runners", "builds/my family"} {
+		_, input := cloudCommand(t, "--cloud=gcp", "--cloud-github=o/r", "--cloud-project=example-123", "--cloud-image="+image)
+		_, err := input.cloud.dispatcher(t.Context())
+		assert.ErrorContains(t, err, "want project/family", image)
+	}
 }
 
 func TestCloudFlagsExist(t *testing.T) {
