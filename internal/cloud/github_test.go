@@ -18,8 +18,10 @@ import (
 
 func TestDispatcherImage(t *testing.T) {
 	require.Regexp(t, `^ghcr\.io/actions/actions-runner:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$`, RunnerImage)
-	require.Contains(t, gcpRunnerScript, " "+RunnerImage+" ")
-	require.Contains(t, gcpRunnerScript, " --network host ")
+	script := gcpRunnerScript(RunnerImage)
+	require.Contains(t, script, " "+quote(RunnerImage)+" ")
+	require.Contains(t, script, " --network host ")
+	require.Contains(t, gcpRunnerScript("example/runner:tools; false"), " 'example/runner:tools; false' ")
 }
 
 func TestGitHubRunnerWants(t *testing.T) {

@@ -36,6 +36,7 @@ type cloudInput struct {
 	maxDuration time.Duration
 	retries     int
 	runner      string
+	runnerImage string
 	github      string
 	maxMachines int
 }
@@ -52,6 +53,7 @@ func (c *cloudInput) addFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&c.github, "cloud-github", "", "Serve a GitHub repository (owner/name): start a machine with GitHub's own runner for each queued job that has runs-on: [self-hosted, gotcontext-actions, <cloud>]")
 	flags.IntVar(&c.retries, "cloud-retries", 0, "Start the workflow again on a new machine this many times when the machine is lost, for example a reclaimed spot VM. Steps that already ran, such as a deployment, run again")
 	flags.IntVar(&c.maxMachines, "cloud-max-machines", 4, "With --cloud-github, the most machines that run at the same time")
+	flags.StringVar(&c.runnerImage, "cloud-runner-image", "", "With --cloud-github on gcp, the Docker image of GitHub's runner for Linux jobs. Defaults to "+cloud.RunnerImage)
 	flags.StringVar(&c.runner, "cloud-runner", "", "linux/amd64 build of this program to upload. Defaults to this program on linux/amd64, otherwise to the release of the same version")
 }
 
@@ -109,6 +111,7 @@ var cloudFlags = map[string]cloudFlag{
 	"cloud-disk":              cloudHandled,
 	"cloud-max-duration":      cloudHandled,
 	"cloud-runner":            cloudHandled,
+	"cloud-runner-image":      cloudHandled,
 	"cloud-github":            cloudHandled,
 	"cloud-retries":           cloudHandled,
 	"cloud-max-machines":      cloudHandled,
@@ -218,6 +221,9 @@ func serveGitHub(ctx context.Context, cmd *cobra.Command, input *Input) error {
 }
 
 func (c *cloudInput) dispatcher(ctx context.Context) (*cloud.GitHubRunner, error) {
+	if c.runnerImage != "" && c.provider != cloud.GCP {
+		return nil, errors.New("--cloud-runner-image only applies to --cloud gcp")
+	}
 	provider, err := c.newProvider(nil)
 	if err != nil {
 		return nil, err
@@ -227,6 +233,7 @@ func (c *cloudInput) dispatcher(ctx context.Context) (*cloud.GitHubRunner, error
 		Kind:        c.provider,
 		Machine:     cloud.Machine{Type: c.machine, Zones: c.zones, DiskGB: c.diskGB, MaxDuration: c.maxDuration},
 		MaxMachines: c.maxMachines,
+		RunnerImage: c.runnerImage,
 		StateFile:   filepath.Join(CacheHomeDir, "gotcontext-actions", "cloud", strings.ReplaceAll(c.github, "/", "_")+"."+c.provider),
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
@@ -351,6 +358,9 @@ func cloudRunner(ctx context.Context, path, version string) (string, error) {
 func cloudOptions(cmd *cobra.Command, input *Input, run workflowRun) (cloud.Options, error) {
 	if cmd.Flags().Changed("cloud-max-machines") {
 		return cloud.Options{}, errors.New("--cloud-max-machines requires --cloud-github")
+	}
+	if input.cloud.runnerImage != "" {
+		return cloud.Options{}, errors.New("--cloud-runner-image requires --cloud-github")
 	}
 	if input.cloud.retries < 0 {
 		return cloud.Options{}, errors.New("--cloud-retries must be non-negative")

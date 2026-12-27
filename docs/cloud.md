@@ -177,6 +177,7 @@ it with `--cloud-pod-image`. The image needs `bash`, `timeout` and
 | `--cloud-project` | Google Cloud project, when it is not the gcloud default |
 | `--cloud-pod-image` | Image for the Runpod pod |
 | `--cloud-image` | Linux GCP boot image as `project/family`. Defaults to `cos-cloud/cos-stable`. Use a Container-Optimized OS image with preloaded Docker images for local or dispatched runs. Windows jobs keep their Windows Server image. |
+| `--cloud-runner-image` | With `--cloud-github` on GCP, the Docker image of GitHub's runner for Linux jobs. Defaults to the pinned stock image, which has no Python or Node on its path. Name your own image here when jobs expect preinstalled tools. |
 | `--cloud-disk` | Disk size in GB |
 | `--cloud-max-duration` | Hard limit for the machine's lifetime. Default `1h` |
 | `--cloud-runner` | linux/amd64 build of this program to upload |
