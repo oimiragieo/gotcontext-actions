@@ -30,6 +30,9 @@ const (
 
 var githubPollDelay = 15 * time.Second
 
+// The scripts below are shell, JavaScript and PowerShell, which indent with spaces.
+// editorconfig-checker-disable
+
 // githubHook makes the runner refuse a job of a pull request from a fork,
 // before any step runs. GitHub picks the job for a runner by labels alone, so
 // this cannot be decided when the machine is started. It fails closed: on any
@@ -108,6 +111,8 @@ Remove-Item ..\jitconfig
 & .\run.cmd
 exit $LASTEXITCODE
 `
+
+// editorconfig-checker-enable
 
 // GitHubRunner starts a machine with GitHub's own runner for each queued job
 // of a repository, and deletes the machine when the job is over.
