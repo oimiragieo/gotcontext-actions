@@ -458,7 +458,9 @@ func (g *GitHubRunner) stopWhenIdle(ctx context.Context, stop context.CancelFunc
 		if errors.As(err, &status) && status.code == http.StatusNotFound {
 			return // The runner ran a job and is finishing by itself.
 		}
-		if err == nil && !state.Busy {
+		// GitHub can assign a job right after it answered "not busy", and refuses to
+		// remove a runner that has one. So the machine stops only once its runner is gone.
+		if err == nil && !state.Busy && g.call(ctx, http.MethodDelete, runner, nil, nil) == nil {
 			common.Logger(ctx).Infof("\u2601  Job %d is over and its machine is idle", jobID)
 			stop()
 			return
