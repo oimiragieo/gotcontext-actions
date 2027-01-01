@@ -159,6 +159,54 @@ func TestGitHubRunnerKeepsAMachineThatJustTookAnotherJob(t *testing.T) {
 	assert.Equal(t, p.created, p.deleted[1:])
 }
 
+func TestIdleRunnerCanTakeAnotherQueuedJob(t *testing.T) {
+	old := githubPollDelay
+	githubPollDelay = time.Millisecond
+	defer func() { githubPollDelay = old }()
+
+	for _, tc := range []struct {
+		name, conclusion string
+		next             githubJob
+		polls            int
+	}{
+		{"cancelled after assignment", "cancelled", githubJob{ID: 11, Labels: []string{Label}}, 1},
+		{"integration still queued", "success", githubJob{ID: 11, Labels: []string{Label}}, 2},
+		{"another OS", "success", githubJob{ID: 11, Labels: []string{Label, "windows"}}, 1},
+		{"other pool", "success", githubJob{ID: 11, Labels: []string{"ubuntu-latest"}}, 1},
+		{"stale original job", "success", githubJob{ID: 10, Labels: []string{Label}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls, lookups, deletes int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /repos/o/r/actions/jobs/10":
+					lookups++
+					_, _ = io.WriteString(w, `{"id":10,"runner_id":9,"status":"completed","conclusion":"`+tc.conclusion+`"}`)
+				case "GET /repos/o/r/actions/runners/7":
+					polls++
+					_, _ = io.WriteString(w, `{"busy":false}`)
+				case "DELETE /repos/o/r/actions/runners/7":
+					deletes++
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			d := jobDispatcher{runner: &GitHubRunner{Repo: "o/r", Kind: GCP, url: server.URL}}
+			d.uncovered([]githubJob{tc.next}, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			d.stopWhenIdle(ctx, cancel, githubJob{ID: 10, RunnerID: 7}, "/actions/runners/7")
+			server.Close()
+			assert.ErrorIs(t, ctx.Err(), context.Canceled)
+			assert.Equal(t, tc.polls, polls)
+			assert.Equal(t, 1, lookups, "the terminal result is already known")
+			assert.Equal(t, 1, deletes)
+		})
+	}
+}
+
 func TestGitHubRunnerLimitsMachinesPerJob(t *testing.T) {
 	p, registrations := fakeGitHub{script: "true", staysQueue: true, stopAfter: 3 * time.Second}.serve(t)
 	assert.Equal(t, githubAttempts, registrations, "a job that stays queued must not start machines without end")

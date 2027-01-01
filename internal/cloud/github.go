@@ -139,13 +139,14 @@ type GitHubRunner struct {
 }
 
 type githubJob struct {
-	RunID     int64     `json:"run_id"`
-	RunnerID  int64     `json:"runner_id"`
-	CreatedAt time.Time `json:"created_at"`
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	Labels    []string  `json:"labels"`
+	RunID      int64     `json:"run_id"`
+	RunnerID   int64     `json:"runner_id"`
+	CreatedAt  time.Time `json:"created_at"`
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+	Labels     []string  `json:"labels"`
 }
 
 // Labels are the runs-on labels a job needs to be picked up.
@@ -253,8 +254,9 @@ type jobDispatcher struct {
 	logger *logrus.Entry
 	stop   context.CancelFunc
 
-	// mu protects the maps and cleanupErr until all workers have returned.
+	// mu protects the queue snapshot, maps and cleanupErr.
 	mu         sync.Mutex
+	queued     []githubJob
 	running    map[*githubJob]int64 // attempt to actual job ID, zero until assigned
 	machines   map[int64]int
 	cleanupErr error
@@ -318,6 +320,8 @@ func (d *jobDispatcher) uncovered(jobs []githubJob, assigned map[int64]int64) []
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	// The filters below reuse the input slice. Idle runners need the last queue.
+	d.queued = slices.Clone(jobs)
 	busy := make(map[int64]int64, len(assigned))
 	for id, runnerID := range assigned {
 		if runnerID != 0 {
@@ -394,7 +398,7 @@ func (d *jobDispatcher) run(ctx context.Context, job *githubJob, attempt int) {
 	var machine string
 	var started time.Time
 	entry := d.logger.WithFields(logrus.Fields{"run_id": job.RunID, "job_id": job.ID, "attempt": attempt})
-	err := d.runner.runJob(ctx, *job, d.state, func(name string, runnerID int64) error {
+	err := d.runJob(ctx, *job, func(name string, runnerID int64) error {
 		if err := d.state.reserve(name, job.ID, attempt); err != nil {
 			return err
 		}
@@ -435,7 +439,8 @@ func (d *jobDispatcher) run(ctx context.Context, job *githubJob, attempt int) {
 
 var errDispatcherState = errors.New("persist dispatcher state")
 
-func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatcherState, reserve func(string, int64) error) error {
+func (d *jobDispatcher) runJob(ctx context.Context, job githubJob, reserve func(string, int64) error) error {
+	g := d.runner
 	logger := common.Logger(ctx)
 	script := g.script
 	windows := isWindows(job.Labels)
@@ -480,7 +485,8 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 	logger.Infof("\u2601  Starting a machine for job %q (%d)", job.Name, job.ID)
 	runCtx, stop := context.WithCancel(ctx)
 	var watcher sync.WaitGroup
-	watcher.Go(func() { g.stopWhenIdle(runCtx, stop, job.ID, runner) })
+	job.RunnerID = jit.Runner.ID
+	watcher.Go(func() { d.stopWhenIdle(runCtx, stop, job, runner) })
 	defer func() {
 		stop()
 		watcher.Wait()
@@ -506,7 +512,7 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 	})
 	// A machine that could not be deleted stays listed for the next start.
 	if machine != "" && !errors.Is(err, errStillBilling) {
-		if failure := state.track(machine, false); failure != nil {
+		if failure := d.state.track(machine, false); failure != nil {
 			return errors.Join(err, fmt.Errorf("%w: %s: %w", errDispatcherState, machine, failure))
 		}
 	}
@@ -524,13 +530,33 @@ func jobRunError(ctx, runCtx context.Context, err error) error {
 	return err
 }
 
+func (d *jobDispatcher) canTakeAnother(planned githubJob) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, next := range d.queued {
+		if next.ID == planned.ID || !d.runner.wants(next.Labels) {
+			continue
+		}
+		if requestedOS(next.Labels) == "" || isWindows(next.Labels) == isWindows(planned.Labels) {
+			return true
+		}
+	}
+	return false
+}
+
 // stopWhenIdle stops the machine when its job is over without this runner
 // having taken it: the job was cancelled, or another runner was faster.
-func (g *GitHubRunner) stopWhenIdle(ctx context.Context, stop context.CancelFunc, jobID int64, runner string) {
+func (d *jobDispatcher) stopWhenIdle(ctx context.Context, stop context.CancelFunc, planned githubJob, runner string) {
+	g, jobID := d.runner, planned.ID
+	var finished, allowHandoff bool
 	for sleep(ctx, githubPollDelay) == nil {
-		var job githubJob
-		if g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/jobs/%d", jobID), nil, &job) != nil || job.Status != "completed" {
-			continue
+		if !finished {
+			var job githubJob
+			if g.call(ctx, http.MethodGet, fmt.Sprintf("/actions/jobs/%d", jobID), nil, &job) != nil || job.Status != "completed" {
+				continue
+			}
+			finished = true
+			allowHandoff = job.Conclusion == "success" && job.RunnerID != 0 && job.RunnerID != planned.RunnerID
 		}
 		var state struct {
 			Busy bool `json:"busy"`
@@ -540,9 +566,17 @@ func (g *GitHubRunner) stopWhenIdle(ctx context.Context, stop context.CancelFunc
 		if errors.As(err, &status) && status.code == http.StatusNotFound {
 			return // The runner ran a job and is finishing by itself.
 		}
+		if err != nil || state.Busy {
+			continue
+		}
+		// If another runner took our job during startup, allow one poll for a queued match.
+		if allowHandoff && d.canTakeAnother(planned) {
+			allowHandoff = false
+			continue
+		}
 		// GitHub can assign a job right after it answered "not busy", and refuses to
 		// remove a runner that has one. So the machine stops only once its runner is gone.
-		if err == nil && !state.Busy && g.call(ctx, http.MethodDelete, runner, nil, nil) == nil {
+		if g.call(ctx, http.MethodDelete, runner, nil, nil) == nil {
 			common.Logger(ctx).Infof("\u2601  Job %d is over and its machine is idle", jobID)
 			stop()
 			return
