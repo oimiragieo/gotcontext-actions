@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/AlecAivazis/survey/v2 v2.3.7
 	github.com/adrg/xdg v0.5.3
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/docker/cli v29.10.2+incompatible
 	github.com/docker/go-connections v0.8.2
 	github.com/go-git/go-billy/v5 v5.9.2
