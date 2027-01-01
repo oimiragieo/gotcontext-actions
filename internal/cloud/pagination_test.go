@@ -23,9 +23,10 @@ func TestGitHubQueueFollowsRunAndJobPages(t *testing.T) {
 			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":1,"head_repository":{"full_name":"o/r"}}]}`))
 		case r.URL.Path == "/repos/o/r/actions/runs/1/jobs" && q.Get("page") == "":
 			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?per_page=100&page=2>; rel="next"`)
-			_, _ = w.Write([]byte(`{"jobs":[{"id":10,"status":"queued"}]}`))
+			_, _ = w.Write([]byte(`{"jobs":[{"id":10,"status":"queued"},{"id":12,"status":"queued"},{"id":13,"status":"queued"}]}`))
 		case r.URL.Path == "/repos/o/r/actions/runs/1/jobs" && q.Get("page") == "2":
-			_, _ = w.Write([]byte(`{"jobs":[{"id":10,"status":"queued"},{"id":11,"status":"queued"}]}`))
+			_, _ = w.Write([]byte(`{"jobs":[{"id":10,"status":"queued"},{"id":11,"status":"queued"},
+ {"id":12,"status":"in_progress","runner_id":7},{"id":13,"status":"in_progress"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -34,7 +35,7 @@ func TestGitHubQueueFollowsRunAndJobPages(t *testing.T) {
 	g := GitHubRunner{Repo: "o/r", url: s.URL}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	jobs, err := g.queuedJobs(ctx)
+	jobs, _, err := g.queuedJobs(ctx)
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
 	require.Equal(t, int64(11), jobs[1].ID)
