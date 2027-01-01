@@ -140,6 +140,7 @@ type GitHubRunner struct {
 
 type githubJob struct {
 	RunID     int64     `json:"run_id"`
+	RunnerID  int64     `json:"runner_id"`
 	CreatedAt time.Time `json:"created_at"`
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
@@ -221,11 +222,11 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 	}
 	d := jobDispatcher{
 		runner: g, state: state, logger: logger, stop: stop,
-		running: make(map[int64]bool), machines: machines,
+		running: make(map[*githubJob]int64), machines: machines,
 	}
 	var wg sync.WaitGroup
 	for {
-		jobs, err := g.queuedJobs(ctx)
+		jobs, assigned, err := g.queuedJobs(ctx)
 		d.logQueue(ctx, jobs, err)
 		if err == nil && ctx.Err() == nil {
 			if err := d.forgetCompleted(ctx, jobs); err != nil {
@@ -234,9 +235,9 @@ func (g *GitHubRunner) Serve(ctx context.Context) (result error) {
 				return errors.Join(d.cleanupErr, err)
 			}
 		}
-		for _, job := range jobs {
-			if attempt := d.admit(ctx, job); attempt != 0 {
-				wg.Go(func() { d.run(ctx, job, attempt) })
+		for _, job := range d.uncovered(jobs, assigned) {
+			if attempt := d.admit(ctx, &job); attempt != 0 {
+				wg.Go(func() { d.run(ctx, &job, attempt) })
 			}
 		}
 		if sleep(ctx, githubPollDelay) != nil {
@@ -254,7 +255,7 @@ type jobDispatcher struct {
 
 	// mu protects the maps and cleanupErr until all workers have returned.
 	mu         sync.Mutex
-	running    map[int64]bool
+	running    map[*githubJob]int64 // attempt to actual job ID, zero until assigned
 	machines   map[int64]int
 	cleanupErr error
 }
@@ -288,8 +289,12 @@ func (d *jobDispatcher) forgetCompleted(ctx context.Context, jobs []githubJob) e
 	}
 	var candidate int64
 	d.mu.Lock()
+	for job, actual := range d.running {
+		queued[job.ID] = true
+		queued[actual] = true
+	}
 	for id := range d.machines {
-		if !d.running[id] && !queued[id] {
+		if !queued[id] {
 			candidate = id
 			break
 		}
@@ -307,27 +312,95 @@ func (d *jobDispatcher) forgetCompleted(ctx context.Context, jobs []githubJob) e
 	return nil
 }
 
-// admit reserves a worker slot. Only starting the machine spends an attempt.
-func (d *jobDispatcher) admit(ctx context.Context, job githubJob) int {
+// GitHub assigns work by label. A runner that took another job still
+// uses a machine slot, but cannot pick up a second job.
+func (d *jobDispatcher) uncovered(jobs []githubJob, assigned map[int64]int64) []githubJob {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if ctx.Err() != nil || !d.runner.wants(job.Labels) || d.running[job.ID] || d.machines[job.ID] >= githubAttempts || len(d.running) >= d.runner.MaxMachines {
+
+	busy := make(map[int64]int64, len(assigned))
+	for id, runnerID := range assigned {
+		if runnerID != 0 {
+			busy[runnerID] = id
+		}
+	}
+	covered := make(map[int64]bool, len(d.running))
+	displaced := make(map[int64]bool)
+	for job, actual := range d.running {
+		if actual == 0 {
+			actual = busy[job.RunnerID]
+			d.running[job] = actual
+		}
+		if actual != 0 {
+			covered[actual] = true
+			displaced[job.ID] = true
+		}
+	}
+	// Only a confirmed handoff frees another runner. A missing page
+	// cannot prove availability or undo a previous assignment.
+	spare := map[string]int{}
+	for job, actual := range d.running {
+		if actual == 0 {
+			if covered[job.ID] || assigned[job.ID] != 0 {
+				spare[cmp.Or(requestedOS(job.Labels), "linux")]++
+			}
+			covered[job.ID] = true
+		}
+	}
+	// Match OS requirements first. Generic jobs can use either kind of spare.
+	jobs = slices.DeleteFunc(jobs, func(job githubJob) bool {
+		if covered[job.ID] || !d.runner.wants(job.Labels) {
+			return true
+		}
+		system := requestedOS(job.Labels)
+		if !displaced[job.ID] || spare[system] == 0 {
+			return false
+		}
+		spare[system]--
+		return true
+	})
+	free := spare["linux"] + spare["windows"]
+	return slices.DeleteFunc(jobs, func(job githubJob) bool {
+		if free == 0 || !displaced[job.ID] || requestedOS(job.Labels) != "" {
+			return false
+		}
+		free--
+		return true
+	})
+}
+
+func requestedOS(labels []string) string {
+	for _, label := range labels {
+		if strings.EqualFold(label, "windows") || strings.EqualFold(label, "linux") {
+			return strings.ToLower(label)
+		}
+	}
+	return ""
+}
+
+// admit reserves a worker slot. Only starting the machine spends an attempt.
+func (d *jobDispatcher) admit(ctx context.Context, job *githubJob) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ctx.Err() != nil || d.machines[job.ID] >= githubAttempts || len(d.running) >= d.runner.MaxMachines {
 		return 0
 	}
-	d.running[job.ID] = true
+	job.RunnerID = 0
+	d.running[job] = 0
 	return d.machines[job.ID] + 1
 }
 
-func (d *jobDispatcher) run(ctx context.Context, job githubJob, attempt int) {
+func (d *jobDispatcher) run(ctx context.Context, job *githubJob, attempt int) {
 	var machine string
 	var started time.Time
 	entry := d.logger.WithFields(logrus.Fields{"run_id": job.RunID, "job_id": job.ID, "attempt": attempt})
-	err := d.runner.runJob(ctx, job, d.state, func(name string) error {
+	err := d.runner.runJob(ctx, *job, d.state, func(name string, runnerID int64) error {
 		if err := d.state.reserve(name, job.ID, attempt); err != nil {
 			return err
 		}
 		d.mu.Lock()
 		d.machines[job.ID] = attempt
+		job.RunnerID = runnerID
 		d.mu.Unlock()
 		machine = name
 		started = time.Now()
@@ -350,7 +423,7 @@ func (d *jobDispatcher) run(ctx context.Context, job githubJob, attempt int) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	delete(d.running, job.ID)
+	delete(d.running, job)
 	if errors.Is(err, errStillBilling) || errors.Is(err, errDispatcherState) {
 		// Never admit more work after losing track of a billable resource.
 		d.cleanupErr = errors.Join(d.cleanupErr, err)
@@ -362,7 +435,7 @@ func (d *jobDispatcher) run(ctx context.Context, job githubJob, attempt int) {
 
 var errDispatcherState = errors.New("persist dispatcher state")
 
-func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatcherState, reserve func(string) error) error {
+func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatcherState, reserve func(string, int64) error) error {
 	logger := common.Logger(ctx)
 	script := g.script
 	windows := isWindows(job.Labels)
@@ -422,7 +495,7 @@ func (g *GitHubRunner) runJob(ctx context.Context, job githubJob, state *dispatc
 		Files:    map[string][]byte{"jitconfig": []byte(jit.Config)},
 		Script:   script,
 		Started: func(name string) error {
-			if err := reserve(name); err != nil {
+			if err := reserve(name, jit.Runner.ID); err != nil {
 				return fmt.Errorf("%w: %s: %w", errDispatcherState, name, err)
 			}
 			machine = name
@@ -479,7 +552,8 @@ func (g *GitHubRunner) stopWhenIdle(ctx context.Context, stop context.CancelFunc
 
 // queuedJobs scans both run states. A run changing state between pages
 // must not cause two machines to be allocated for one job.
-func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
+func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, map[int64]int64, error) {
+	assigned := make(map[int64]int64)
 	var jobs []githubJob
 	var failures error
 	seenJobs := map[int64]bool{}
@@ -516,6 +590,9 @@ func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
 					}
 					path = next
 					for _, job := range list.Jobs {
+						if job.Status == "in_progress" {
+							assigned[job.ID] = job.RunnerID
+						}
 						if job.Status == "queued" && !seenJobs[job.ID] {
 							jobs = append(jobs, job)
 							seenJobs[job.ID] = true
@@ -525,7 +602,11 @@ func (g *GitHubRunner) queuedJobs(ctx context.Context) ([]githubJob, error) {
 			}
 		}
 	}
-	return jobs, failures
+	jobs = slices.DeleteFunc(jobs, func(job githubJob) bool {
+		_, started := assigned[job.ID]
+		return started
+	})
+	return jobs, assigned, failures
 }
 
 // nextPage keeps the endpoint and filters fixed, advancing only the page
